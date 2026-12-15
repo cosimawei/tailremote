@@ -159,7 +159,8 @@ bool checkBodyLimit(const Req& r, Res& res) {
         replyError(res, "Chunked transfer encoding is not supported on this endpoint", 411);
         return false;
     }
-    const size_t limit = r.path == "/api/clipboard" ? (4 * 1024 * 1024) : (512 * 1024);
+    const size_t limit = r.path == "/api/files/part" ? 64 * 1024 * 1024 :
+                         r.path == "/api/clipboard" ? (4 * 1024 * 1024) : (512 * 1024);
     if (r.contentLength > limit) {
         replyError(res, "Request body too large", 413);
         return false;
@@ -280,7 +281,7 @@ void registerDirectAuth(http::Server& srv, std::mutex& mutex, const DirectConfig
             return http::Server::HandlerResponse::Unhandled;
         }
 
-        if (r.path == "/api/direct" || r.path == "/api/settings" || r.path == "/api/peers") {
+        if (r.path == "/api/direct" || r.path == "/api/settings" || r.path == "/api/peers" || r.path == "/devices" || r.path.starts_with("/api/devices")) {
             replyError(res, "Local access required.", 403);
             return http::Server::HandlerResponse::Handled;
         }

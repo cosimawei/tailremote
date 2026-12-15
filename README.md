@@ -1,3 +1,17 @@
+# TailRemote Custom for Windows x64
+
+Unofficial fork based on [TailRemote v2.1.0](https://github.com/LewisOrton/tailremote/releases/tag/v2.1.0). The custom branch contains local modifications as of 2026-12-15 (2.1.2-custom). The upstream README follows below. Its release links and signatures apply to upstream builds only.
+
+This branch adds a two-pane file manager, resumable transfers, Windows file clipboard integration, a tailnet device list, multi-monitor window placement, stream size and FPS controls, and recovery for a missing Remote Unlock service registration. It disables Windows app update checks.
+
+**Before deploying**: The host locks when the last remote desktop session ends. The device directory exposes device names to authorized tailnet peers. The Windows viewer can receive copied files automatically during a paired session. Review these behaviors and your access rules before use.
+
+Build from source with Windows x64, Visual Studio 2022 C++ tools, CMake, Python 3 and esbuild. See the upstream build instructions for dependencies. To package this larger custom build, set the PowerShell environment variable `$env:TAILREMOTE_ALLOW_OVER_500KB='1'` and run `.\windows\release.ps1`. The size exception does not sign the package.
+
+Please report custom build issues separately from upstream. This fork retains the upstream AGPL-3.0 license and attribution.
+
+---
+
 <div align="center">
 
 <br />

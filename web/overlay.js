@@ -408,7 +408,7 @@ export function initOverlay({
       `ice=${session?.pc?.iceConnectionState || ice}`,
       `conn=${session?.pc?.connectionState || conn}`,
     ];
-    if (prefs) statusParts.push(`codec=${prefs.codec}, fps=${prefs.fps}, mode=${prefs.dataSaver ? 'dataSaver' : 'auto'}`);
+    if (prefs) statusParts.push(`codec=${prefs.codec}, fps=${prefs.fps}, mode=${prefs.ultraSaver ? 'ultraSaver' : prefs.dataSaver ? 'dataSaver' : 'auto'}`);
     if (host?.networkPath) statusParts.push(`path=${host.networkPath}`);
     if (rtcStats) statusParts.push(rtcStats);
     const status = redactToken(statusParts.join(', '));
@@ -480,7 +480,9 @@ export function initOverlay({
       } catch {}
       if (hostUpdating || getCurrent() !== session || $('connection').hidden || $('connection').classList.contains('failed')) return;
       const sub = $('connectionSub');
-      if (ice !== 'connected' && ice !== 'completed') {
+      if (!session.id) {
+        sub.textContent = t('conn.diagOffer');
+      } else if (ice !== 'connected' && ice !== 'completed') {
         sub.textContent = t('conn.diagIce', { state: ice });
       } else if (pkts === 0) {
         sub.textContent = t('conn.diagNoVideo');

@@ -66,7 +66,7 @@ std::wstring nameFor(int id) {
     if (id >= FirstPeer && size_t(id - FirstPeer) < peers.size()) {
         return tv::i18n::format(
             T(stalePeers ? tv::i18n::Key::DeviceAccessibleLastSeenFmt : tv::i18n::Key::DeviceAccessibleOnlineFmt),
-            L"{name}", peers[id - FirstPeer].name);
+            L"{name}", peers[id - FirstPeer].displayName());
     }
     if (id >= 0 && id < int(controls.size()) && !controls[id].text.empty()) {
         return controls[id].text;

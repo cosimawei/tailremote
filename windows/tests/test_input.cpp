@@ -103,6 +103,20 @@ void testScanCodeMapping() {
     assertScanKey(input, sink, "F23", 0x6E, false);
     assertScanKey(input, sink, "F24", 0x76, false);
 
+    assertScanKey(input, sink, "AudioVolumeMute", 0x20, true);
+    assertScanKey(input, sink, "AudioVolumeDown", 0x2E, true);
+    assertScanKey(input, sink, "AudioVolumeUp", 0x30, true);
+    assertScanKey(input, sink, "MediaTrackPrevious", 0x10, true);
+    assertScanKey(input, sink, "MediaTrackNext", 0x19, true);
+    assertScanKey(input, sink, "MediaPlayPause", 0x22, true);
+    assertScanKey(input, sink, "MediaStop", 0x24, true);
+    assertScanKey(input, sink, "BrowserBack", 0x6A, true);
+    assertScanKey(input, sink, "BrowserForward", 0x69, true);
+    assertScanKey(input, sink, "BrowserRefresh", 0x67, true);
+    assertScanKey(input, sink, "BrowserHome", 0x32, true);
+    assertScanKey(input, sink, "BrowserSearch", 0x65, true);
+    assertScanKey(input, sink, "BrowserFavorites", 0x66, true);
+    assertScanKey(input, sink, "BrowserStop", 0x68, true);
     // Punctuation & international keys
     assertScanKey(input, sink, "Semicolon", 0x27, false);
     assertScanKey(input, sink, "Quote", 0x28, false);
@@ -600,6 +614,20 @@ void testLiveSendInput() {
 } // namespace
 
 int main(int argc, char** argv) {
+    {
+        RecordedSink sink;
+        Input input(RECT{0,0,1920,1080},&RecordedSink::callback,&sink);
+        for (uint8_t btn : {3,4}) {
+            uint8_t msg[]={2,0,btn,1,0,1,0,btn,0,0,0};
+            input.receiveBinary(msg,sizeof(msg));
+            CHECK(!sink.events.empty());
+            CHECK(sink.events.back().mi.dwFlags==MOUSEEVENTF_XDOWN);
+            CHECK(sink.events.back().mi.mouseData==DWORD(btn-2));
+            input.release();
+            CHECK(sink.events.back().mi.dwFlags==MOUSEEVENTF_XUP);
+            CHECK(sink.events.back().mi.mouseData==DWORD(btn-2));
+        }
+    }
     testScanCodeMapping();
     testHeldKeysRepeatReleaseAndMalformed();
     testMouseButtonsAndXButtons();

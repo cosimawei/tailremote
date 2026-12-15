@@ -1,5 +1,7 @@
 #include "transfer/DropTargetProbe.h"
 #include "HostInternal.h"
+#include "UploadParts.h"
+#include "DeviceDirectory.h"
 #include "Service.h"
 #include "WinFs.h"
 #include <objbase.h>
@@ -22,7 +24,7 @@ bool generateId(std::string& out, std::string* err = nullptr) {
 bool parseFrameRate(JsonVal value, int& out, std::string* err = nullptr) {
     if (value.isInt()) {
         int64_t v = value.i64();
-        for (int fps : {30, 60, 90, 120}) if (v == fps) { out = fps; return true; }
+        for (int fps : {15, 30, 60, 90, 120}) if (v == fps) { out = fps; return true; }
     }
     if (err) *err = "Unsupported frame rate";
     return false;
@@ -69,6 +71,45 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
                            std::string& lastSessionError, uint64_t& lastSessionErrorAtMs,
                            std::optional<std::chrono::steady_clock::time_point>& idleSince) {
     auto ownerOf = [isDirect](const Req& r) { return isDirect ? directPeerIP(r) : peerIP(r); };
+    auto parts = std::make_shared<UploadParts>();
+    auto manager = [&transfer](const Req& r, Res& res) { transfer.fileManager(r, res); };
+    if (!isDirect) srv.Post("/api/files/copied", [&, ownerOf](const Req& r, Res& res) {
+        const auto channel=r.get_header_value("X-Copy-Channel");
+        const auto owner=ownerOf(r);
+        if (test || channel.size()!=36 || owner.empty()) return replyError(res,"No paired viewer",404);
+        std::shared_ptr<Session> viewer;
+        {
+            std::lock_guard lock(mutex);
+            for (const auto& [id,a]:sessions) {
+                if (!a.direct && a.copyChannel==channel && sameViewer(net,a.owner,owner)) {viewer=a.session; break;}
+            }
+        }
+        if (!viewer) return replyError(res,"No paired viewer",404);
+        auto now=GetTickCount64();
+        const auto previous=viewer->copyIntent.heartbeat.exchange(now);
+        const auto state=r.get_header_value("X-Copy-State");
+        if (state=="ready" || state=="failed" || state=="changed" || state=="cancelled" || state=="receiving") {
+            viewer->copyIntent.stage.store(state=="ready" ? "ready" : state=="changed" ? "changed" :
+                state=="cancelled" ? "cancelled" : state=="receiving" ? "receiving" : "failed");
+            auto update=MutJsonDoc::object();
+            update.root().set("type","file-receive").set("state",state);
+            viewer->sendMessage(update.dump());
+        } else if ((!previous || now-previous>6000) && viewer->diagnostics().connectedAtMs) {
+            viewer->sendMessage(R"({"type":"file-receive","state":"paired"})");
+        }
+        // 只领取本会话已经准备好的清单，网络线程不再打开系统剪贴板。
+        if (auto data=viewer->copyIntent.take(now)) {
+            res.set_content(std::move(*data),"application/json;charset=UTF-8");
+            return;
+        }
+        res.set_content(R"({"entries":[]})","application/json;charset=UTF-8");
+    });
+    srv.Post("/api/files/list", manager);
+    srv.Post("/api/files/mkdir", manager);
+    srv.Post("/api/files/read", manager);
+    srv.Post("/api/files/part", [parts, ownerOf, &transfer](const Req& r, Res& res, const http::ContentReader& read) {
+        parts->accept(transfer, ownerOf(r), r, res, read);
+    });
     auto control = [&, ownerOf](const Req& r, Res& res){
         std::vector<std::shared_ptr<Session>> kicked;
         bool active = false;
@@ -138,6 +179,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
             auto d=std::find_if(outputs.begin(),outputs.end(),[&](const auto& display){return display.id==displayID;});
             if(d==outputs.end()) return replyError(res, "Display unavailable", 404);
             targetDisplay = *d;
+            targetDisplay.smoothStream=offer.boolean("smoothStream",false);
         }
         // Construct Session outside `mutex`.
         std::shared_ptr<Session> session = std::make_shared<Session>(rtc, targetDisplay, fps, cap, showCursor);
@@ -155,7 +197,10 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
                 rejectStatus = 401;
                 rejectMsg = "Authentication required.";
             } else {
-                sessions.emplace(key, Active{owner, targetDisplay.id, ip, isDirect, session});
+                auto channel=offer.str("copyChannel");
+                if (isDirect || channel.size()!=36 || channel.find_first_not_of("0123456789abcdefABCDEF-")!=channel.npos)
+                    channel.clear();
+                sessions.emplace(key, Active{owner, targetDisplay.id, ip, isDirect, session, std::move(channel)});
                 idleSince.reset();
             }
         }
@@ -215,7 +260,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
             }
         }
         auto doc = MutJsonDoc::object();
-        doc.root().set("sessionID", key)
+        doc.root().set("fileReceiver", !isDirect && !test).set("sessionID", key)
                   .set("sdp", sdp);
         reply(res, doc);
     });
@@ -243,6 +288,12 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
             if (r.method == "DELETE") sessions.erase(i);
         }
         if (r.method == "DELETE") return replyEmpty(res);
+        if (r.method=="GET" && r.path.ends_with("/receiver")) {
+            const auto seen=session->copyIntent.heartbeat.load();
+            auto out=MutJsonDoc::object();
+            out.root().set("paired",seen && GetTickCount64()-seen<6000);
+            return reply(res,out);
+        }
         if (r.method == "POST" && r.path.ends_with("/stream")) {
             const auto bodyDoc = parseBody(r.body);
             if (!bodyDoc) return replyError(res, "Invalid JSON body", 400);
@@ -291,7 +342,8 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
             auto outputs = available();
             auto d = std::find_if(outputs.begin(), outputs.end(), [&](const auto& disp) { return disp.id == displayID; });
             if (d == outputs.end()) return replyError(res, "Display unavailable", 404);
-            const Display targetDisplay = *d;
+            Display targetDisplay = *d;
+            targetDisplay.smoothStream=body.boolean("smoothStream",false);
             if (!session->switchDisplay(targetDisplay, fps, cap, showCursor)) {
                 return replyError(res, session->expired() ? "Session closed" : "Could not switch display",
                                   session->expired() ? 404 : 500);
@@ -502,7 +554,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
         auto token = r.get_param_value("token");
         auto entry = token.empty() ? std::nullopt : transfer.lookupDownload(token);
         if (!entry) return replyError(res, "File is no longer available.", 404);
-        if (!res.file(entry->path, "application/octet-stream"))
+        if (!res.file(entry->path, "application/octet-stream", &r))
             return replyError(res, "File is no longer available.", 404);
         std::string ascii, encoded;
         for (unsigned char c : entry->name) {
@@ -520,6 +572,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
         res.set_header("Content-Disposition", "attachment; filename=\"" + ascii + "\"; filename*=UTF-8''" + encoded);
     });
     srv.Get("/api/sessions/{session}/stats", sessionRoute);
+    srv.Get("/api/sessions/{session}/receiver",sessionRoute);
     srv.Post("/api/sessions/{session}/audio", sessionRoute);
     srv.Post("/api/sessions/{session}/stream", sessionRoute);
     srv.Post("/api/sessions/{session}/display", sessionRoute);

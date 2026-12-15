@@ -3,6 +3,8 @@
 #include <string>
 
 namespace installer {
+inline thread_local DWORD serviceInstallError = 0;
+inline constexpr DWORD serviceErrorBase = 2100;
 extern std::wstring gVersion;
 extern std::wstring gSetupExe;
 extern std::wstring gPayloadDir;

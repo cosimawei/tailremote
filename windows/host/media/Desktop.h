@@ -30,6 +30,7 @@ struct Display {
     DXGI_MODE_ROTATION rotation = DXGI_MODE_ROTATION_IDENTITY;
     ComPtr<IDXGIAdapter1> adapter;
     ComPtr<IDXGIOutput1> output;
+    bool smoothStream = false;
 };
 
 std::vector<Display> displays(std::string* err = nullptr);

@@ -94,64 +94,7 @@ export function installPanels({
   let syncOpenDisplayPanel = null;
   let creatingVirtualDisplay = false;
 
-  let update = null;
-  const updateButton = $('updateButton');
-  const busyUpdate = () => ['downloading', 'verifying', 'installing'].includes(update?.state);
-
-  function refreshUpdate(next) {
-    update = next;
-    const state = update?.state || 'available';
-    updateButton.hidden = !update || !(update.available || ['available', 'downloading', 'verifying', 'installing', 'error'].includes(state));
-    updateButton.dataset.state = state;
-    const pct = Math.round(Math.min(1, Math.max(0, Number(update?.progress) || 0)) * 100);
-    updateButton.style.setProperty('--update-progress', state === 'downloading' ? pct : 30);
-    updateButton.title = t('update.buttonTitle', { version: update?.available || '' });
-    if (panel.open && activeTrigger === updateButton) {
-      if (update) renderUpdate();
-      else closePanel();
-    }
-  }
-
-  function renderUpdate() {
-    if (!update) return;
-    content.replaceChildren();
-    const card = el('div', null, 'updateCard');
-    const header = el('div', null, 'updateHeader');
-    header.append(el('span', t('update.panelTitle'), 'updateTitle'),
-      el('span', update.available ? `v${update.available}` : '', 'updateVersion'));
-    card.append(header);
-    if (update.notes) card.append(el('div', update.notes, 'updateNotes'));
-    if (busyUpdate()) {
-      const wrap = el('div', null, 'updateProgressWrap');
-      const track = el('div', null, 'updateProgressTrack');
-      const fill = el('div', null, 'updateProgressFill');
-      const pct = Math.round(Math.min(1, Math.max(0, Number(update.progress) || 0)) * 100);
-      if (update.state === 'downloading') fill.style.width = `${pct}%`;
-      else fill.classList.add('indeterminate');
-      track.append(fill);
-      wrap.append(track, el('div', t('update.' + update.state, { version: update.available, pct }), 'updateStatus'));
-      card.append(wrap);
-    }
-    if (update.state === 'error') card.append(el('div', update.error || t('update.failed'), 'updateError'));
-    if (!busyUpdate()) {
-      const button = el('button', t('update.action'), 'updatePrimary');
-      button.onclick = async () => {
-        button.disabled = true;
-        try {
-          const result = await api('/api/update/install', 'POST');
-          onHostUpdate(result.update);
-        } catch (error) {
-          onHostUpdate({ ...update, state: 'error', error: error.message });
-        }
-      };
-      card.append(button);
-    }
-    content.append(card);
-  }
-
-  updateButton.onclick = () => {
-    if (update && openPanel(t('update.panelTitle'), updateButton)) renderUpdate();
-  };
+  function refreshUpdate() {}
 
   function closePanel() {
     if (!panel.open) return;
@@ -455,6 +398,41 @@ export function installPanels({
     connect();
   }
 
+  if (!touchViewer) {
+    const keyboard = $('keyboardButton');
+    keyboard.classList.remove('touch-only');
+    keyboard.onclick = () => {
+      if (!openPanel(t('toolbar.keys'), keyboard)) return;
+      const modifiers = { Win:'MetaLeft', Ctrl:'ControlLeft', Alt:'AltLeft', Shift:'ShiftLeft' };
+      const addKeys = (entries, columns) => {
+        const group = el('div', null, 'shortcutGrid');
+        group.style.gridTemplateColumns = 'repeat(' + columns + ', minmax(0, 1fr))';
+        for (const [label, codes] of entries) {
+          const button = el('button', label);
+          button.type = 'button';
+          button.onclick = () => { closePanel(); input.sendShortcut(codes); };
+          group.append(button);
+        }
+        content.append(group);
+      };
+      if (getHost()?.platform === 'windows') {
+        const chords = ['Alt+Tab','Alt+Shift+Tab','Alt+F4','Ctrl+Shift+Esc','Ctrl+Esc','Ctrl+Shift+Tab',
+          'Win','Win+D','Win+E','Win+R','Win+Tab','Win+I','Win+Shift+S','Win+V','Win+Space',
+          'Win+ArrowLeft','Win+ArrowRight','Win+ArrowUp','Win+ArrowDown','Ctrl+Alt+Tab'];
+        addKeys(chords.map(label => [label.replace('ArrowLeft','←').replace('ArrowRight','→')
+          .replace('ArrowUp','↑').replace('ArrowDown','↓'),
+          label.split('+').map(code => modifiers[code] || (/^[A-Z]$/.test(code) ? 'Key'+code : code))]), 2);
+      }
+      addKeys(['Escape','Tab','Insert','Delete','Home','End','PageUp','PageDown','PrintScreen','Pause','ScrollLock','ContextMenu']
+        .map((code,i) => [['Esc','Tab','Ins','Del','Home','End','PgUp','PgDn','PrtSc','Pause','ScrLk','Menu'][i],[code]]), 4);
+      addKeys(Array.from({length:12}, (_,i) => ['F'+(i+1),['F'+(i+1)]]), 4);
+      if (getHost()?.platform === 'windows') addKeys([
+        ['🔇',['AudioVolumeMute']],['Vol −',['AudioVolumeDown']],['Vol +',['AudioVolumeUp']],
+        ['⏮',['MediaTrackPrevious']],['⏯',['MediaPlayPause']],['⏭',['MediaTrackNext']],
+      ], 3);
+    };
+  }
+
   function updateLiveStream(payload) {
     const session = getCurrent();
     streamUpdates = streamUpdates.then(async () => {
@@ -479,6 +457,7 @@ export function installPanels({
   function setDataSaver(enabled) {
     const currentPrefs = getPrefs();
     if (!currentPrefs) return;
+    currentPrefs.ultraSaver = false;
     currentPrefs.dataSaver = Boolean(enabled);
     const mode = streamMode(currentPrefs);
     currentPrefs.fps = mode.fps;
@@ -501,16 +480,62 @@ export function installPanels({
       [
         ['auto', t('panel.auto')],
         ['saver', t('panel.dataSaver')],
+        ...(getHost()?.ultraSaver ? [['ultra', t('panel.ultraSaver')]] : []),
       ],
-      prefs.dataSaver ? 'saver' : 'auto',
-      (value) => setDataSaver(value === 'saver'),
+      prefs.ultraSaver ? 'ultra' : prefs.dataSaver ? 'saver' : 'auto',
+      (value) => {
+        const currentPrefs = getPrefs();
+        if (!currentPrefs) return;
+        currentPrefs.ultraSaver = value === 'ultra';
+        currentPrefs.dataSaver = value !== 'auto';
+        if (fpsSelect) fpsSelect.disabled = currentPrefs.dataSaver;
+        const mode = streamMode(currentPrefs);
+        currentPrefs.fps = mode.fps;
+        save();
+        refreshBadges();
+        updateLiveStream({
+          fps: mode.fps,
+          updateBitrate: true,
+          maxBitrateMbps: mode.maxBitrateMbps,
+        });
+      },
     );
-    const modeButtons = [...modeRow.querySelectorAll('.segmented button')];
-    syncDataSaverUi = (isSaver) => {
-      if (modeButtons[0]) modeButtons[0].setAttribute('aria-pressed', String(!isSaver));
-      if (modeButtons[1]) modeButtons[1].setAttribute('aria-pressed', String(Boolean(isSaver)));
+    let fpsSelect;
+    if (getHost()?.platform === 'windows') {
+      fpsSelect = selectField(content, 'FPS',
+        [['0', t('panel.automatic')], ['60','60 fps'], ['90','90 fps'], ['120','120 fps']],
+        String(prefs.manualFps || 0), value => {
+          const p = getPrefs();
+          if (!p || p.dataSaver) return;
+          p.manualFps = Number(value);
+          p.fps = streamMode(p).fps;
+          save();
+          refreshBadges();
+          updateLiveStream({ fps: p.fps, updateBitrate: true, maxBitrateMbps: null });
+        }).querySelector('select');
+      fpsSelect.disabled = prefs.dataSaver;
+    }
+    syncDataSaverUi = (enabled) => {
+      if (fpsSelect) fpsSelect.disabled = enabled;
+      modeRow.querySelectorAll('.segmented button').forEach((btn, i) =>
+        btn.setAttribute('aria-pressed', String(i === Number(enabled))));
     };
     content.append(el('p', t('panel.streamModeDesc'), 'sub'));
+    if (getHost()?.smoothStream) {
+      segmentedField(content, t('panel.streamSize'),
+        [['smooth', t('panel.smooth')], ['native', t('panel.native')]],
+        prefs.smoothStream === false ? 'native' : 'smooth',
+        (value) => {
+          const p = getPrefs();
+          const d = getDisplay();
+          if (!p || !d || p.smoothStream === (value === 'smooth')) return;
+          p.smoothStream = value === 'smooth';
+          save();
+          closePanel();
+          selectDisplay(d, false, beginSelection(), false);
+        });
+    }
+    if (getHost()?.ultraSaver) content.append(el('p', t('panel.ultraSaver') + ' · 15 fps / 1 Mbps', 'sub'));
     segmentedField(
       content,
       t('panel.statsHud'),

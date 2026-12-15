@@ -16,6 +16,18 @@ import {
   startSlowConnectDiag,
 } from './overlay.js';
 
+// 由 Windows 面板启动时携带，页面切换显示器后仍沿用当前窗口的配对标识。
+const copyChannel = (() => {
+  const id = /^#tr-copy=([a-f0-9-]{36})$/i.exec(globalThis.location?.hash || '')?.[1];
+  try {
+    if (id) sessionStorage.setItem('tailremote.copyChannel', id);
+    else if (performance.getEntriesByType('navigation')[0]?.type === 'reload')
+      return sessionStorage.getItem('tailremote.copyChannel');
+    else sessionStorage.removeItem('tailremote.copyChannel');
+  } catch { /* 禁用存储时仅在当前页面有效 */ }
+  return id;
+})();
+
 const AUTO_RECONNECT_DELAYS = [250, 500, 1000, 2000, 3500, 5000];
 const AUTO_RECONNECT_STEADY_DELAY_MS = 5000;
 const AUTO_RECONNECT_MAX_MS = 120000;
@@ -178,7 +190,7 @@ export let connect;
 export let retireOnPageHide;
 
 export function initSession({
-  touchViewer,
+  touchViewer, phoneViewer, compatibility,
   getHost,
   getDisplay,
   getPrefs,
@@ -276,6 +288,7 @@ export function initSession({
     if (!session) return;
     session.stopJb?.();
     clearFirstFrameWatchdog(session, false);
+    clearTimeout(session.iceTimer);
     session.sendInput?.cancelPending?.();
     if (session === current) getInput().releaseAll({ cancelPaste: true });
     session.pc.close();
@@ -393,6 +406,18 @@ export function initSession({
             const msg = JSON.parse(data);
             if (msg?.type === 'host-update-state' && current === session) {
               receiveHostUpdate(msg.update);
+              return;
+            }
+            if (msg?.type === 'file-receive') {
+              const text = {
+                paired: '文件接收器已连接',
+                receiving: '正在接收文件，请稍候…',
+                ready: '文件已复制，可切回本机按 Ctrl+V 粘贴',
+                changed: '本机剪贴板已变化，可在本机提示中点“重新复制”',
+                failed: '文件接收失败，请查看本机提示或使用文件传输',
+                cancelled: '接收已取消',
+              }[msg.state];
+              if (text) getTransfer().showToast(text, 4500);
               return;
             }
             if (msg?.type === 'direction-switched') {
@@ -526,7 +551,7 @@ export function initSession({
         video.onloadeddata = null;
         markFirstFrameReady();
       };
-      let autoplayBlocked = false;
+      let autoplayBlocked = Boolean(phoneViewer);
       const ensureVideoPlaying = () => {
         if (current !== session || video.srcObject !== stream) return;
         video.muted = autoplayBlocked || !getPrefs()?.audio;
@@ -617,11 +642,18 @@ export function initSession({
         pixelWidth: Math.max(2, Math.floor(Math.round(display.pixelWidth) / 2) * 2),
         pixelHeight: Math.max(2, Math.floor(Math.round(display.pixelHeight) / 2) * 2),
       };
+      // 使用实际编码尺寸探测解码能力，避免按原始桌面像素高估高帧率所需级别。
+      if (host.smoothStream && prefs.smoothStream !== false) {
+        const edge = Math.max(streamGeometry.pixelWidth, streamGeometry.pixelHeight);
+        if (edge > 1600) for (const key of ['pixelWidth', 'pixelHeight'])
+          streamGeometry[key] = Math.max(2, Math.round(streamGeometry[key] * 800 / edge) * 2);
+      }
       const effectiveCodec = hevcAutoFallback && prefs.codec === 'auto' ? 'H264' : prefs.codec;
       const autoHEVC = effectiveCodec === 'auto' &&
         await supportsEfficientHEVC(host.codecs, localCodecs, streamGeometry, prefs.fps);
       const preferred = codecName(effectiveCodec === 'auto' ? (autoHEVC ? 'H265' : 'H264') : effectiveCodec);
-      if (localCodecs.length && transceiver.setCodecPreferences) {
+      const simpleH264 = compatibility && effectiveCodec === 'H264';
+      if (!simpleH264 && localCodecs.length && transceiver.setCodecPreferences) {
         const priority = (c) => {
           const name = codecName(c.mimeType);
           if (name !== preferred) return autoHEVC && name === 'H264' ? 2 : 3;
@@ -633,7 +665,10 @@ export function initSession({
         transceiver.setCodecPreferences([...localCodecs].sort((a, b) => priority(a) - priority(b)));
       }
       if (prefs.audio) pc.addTransceiver('audio', { direction: 'recvonly' });
-      const offerMeta = await setViewerOffer(pc, streamGeometry, prefs.fps, effectiveCodec);
+      // 兼容入口使用浏览器原生 SDP，绕过部分移动浏览器挂起的能力探测。
+      let offerMeta = {};
+      if (simpleH264) await pc.setLocalDescription(await pc.createOffer());
+      else offerMeta = await setViewerOffer(pc, streamGeometry, prefs.fps, effectiveCodec);
       // The browser connects to the private UDP candidate in the host answer.
       if (generation !== version) return;
       const request = {
@@ -643,7 +678,9 @@ export function initSession({
         audio: prefs.audio,
         showCursor: false,
       };
-      if (prefs.dataSaver) request.maxBitrateMbps = 3;
+      if (host.smoothStream) request.smoothStream = prefs.smoothStream !== false;
+      if (copyChannel) request.copyChannel = copyChannel;
+      if (prefs.dataSaver) request.maxBitrateMbps = prefs.ultraSaver ? 1 : 3;
       if (prefs.codec !== 'auto') request.codec = prefs.codec;
       if (autoHEVC) request.preferredCodec = 'H265';
       else if (hevcAutoFallback && prefs.codec === 'auto') request.preferredCodec = 'H264';
@@ -663,12 +700,31 @@ export function initSession({
       }
       const answer = await api('/api/offer', 'POST', request);
       session.id = answer.sessionID;
+      if (copyChannel && answer.fileReceiver) {
+        setTimeout(async () => {
+          if (current !== session) return;
+          try {
+            const result = await api('/api/sessions/' + encodeURIComponent(session.id) + '/receiver');
+            if (current === session && !result.paired)
+              getTransfer().showToast('文件接收器未连接，请在主面板再次点击连接，或使用文件传输。', 7200);
+          } catch { /* 断线重连后由新会话检查 */ }
+        }, 5000);
+      }
       if (generation !== version) {
         retire(session);
         return;
       }
       await pc.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
       if (generation !== version) return;
+      if (phoneViewer || compatibility) {
+        session.iceTimer = setTimeout(() => {
+          if (current !== session || firstFrameReady || hostUpdating || document.hidden ||
+              pc.connectionState === 'connected' || ['connected','completed'].includes(pc.iceConnectionState)) return;
+          const state = pc.iceConnectionState;
+          stopSession();
+          showConnection(t('conn.mobileIce'), true, {context:'WebRTC ICE',error:String(state)});
+        }, 15000);
+      }
       $('sound').disabled = false;
       ensureVideoPlaying();
     } catch (error) {

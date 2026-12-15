@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [ValidateSet('x64')][string]$Architecture='x64',
-    [string]$Version='2.0.0',
+    [string]$Version='2.1.2-custom',
     [string]$Cache=(Join-Path $env:LOCALAPPDATA 'TailRemoteBuild'),
     [string]$OutputDir=(Join-Path (Split-Path $PSScriptRoot -Parent) 'dist'),
     [string]$SignThumbprint=$env:SIGN_THUMBPRINT,
@@ -65,7 +65,7 @@ $stage=Join-Path ([System.IO.Path]::GetTempPath()) ("TailRemote-stage-" + [Syste
 $bundle=Join-Path $stage 'TailRemote'
 New-Item -ItemType Directory -Force $bundle | Out-Null
 try {
-    $required=@('TailRemote.exe','tailremote.com')
+    $required=@('TailRemote.exe','tailremote.com','TailRemote.Files.exe')
     foreach($name in $required){
         $src=Join-Path $out $name
         if(!(Test-Path -LiteralPath $src)){ throw "Missing required release file: $src" }

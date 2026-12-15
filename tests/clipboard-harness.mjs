@@ -106,7 +106,7 @@ export function createFakeClock() {
   return { advance, restore };
 }
 
-export function createClipboardHarness({ session = { id: 'sess-A' } } = {}) {
+export function createClipboardHarness({ streaming = false, session = { id: 'sess-A' } } = {}) {
   const windowListeners = new Map();
   const docListeners = new Map();
   const stageListeners = new Map();
@@ -245,6 +245,7 @@ export function createClipboardHarness({ session = { id: 'sess-A' } } = {}) {
   stage.addEventListener = (type, fn) => add(stageListeners, type, fn);
   stage.removeEventListener = () => {};
   const transfer = installTransfer({
+    streaming: () => streaming,
     stage,
     zoom: { frame: { left: 0, top: 0, width: 1280, height: 720 } },
     getCurrent: () => currentSession,

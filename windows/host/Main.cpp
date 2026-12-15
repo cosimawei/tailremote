@@ -1,6 +1,7 @@
 #include "media/WgcTrayBridge.h"
 #include "cli/Cli.h"
 #include "Host.h"
+#include "Transfer.h"
 #include "I18n.h"
 #include "Json.h"
 #include "Service.h"
@@ -257,24 +258,14 @@ LRESULT CALLBACK messages(HWND window, UINT msg, WPARAM w, LPARAM l) {
     if (msg == tray && l == WM_LBUTTONUP) { panel(); return 0; }
     if (msg == tray && l == WM_RBUTTONUP) {
         auto lang = tv::resolvedLanguage();
-        TrayUpdateState cachedUpdate;
-        {
-            std::lock_guard lock(trayUpdateMutex);
-            cachedUpdate = trayUpdateState;
-        }
-        std::wstring updateLabel = trayUpdateLabel(lang, cachedUpdate);
         HMENU menu = CreatePopupMenu();
         AppendMenuW(menu, MF_STRING, 1, tv::i18n::tr(lang, tv::i18n::Key::TrayOpen).c_str());
-        if (!updateLabel.empty()) {
-            AppendMenuW(menu, MF_STRING, 3, updateLabel.c_str());
-        }
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(menu, MF_STRING, 2, tv::i18n::tr(lang, tv::i18n::Key::TrayQuit).c_str());
         POINT pt{}; GetCursorPos(&pt); SetForegroundWindow(window);
         auto choice = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, window, nullptr);
         DestroyMenu(menu);
         if (choice == 1) panel();
-        if (choice == 3) panel(L"--check-updates");
         if (choice == 2 && IsWindow(window)) DestroyWindow(window);
         return 0;
     }
@@ -293,6 +284,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR args, int show) {
     {
         int wargc = 0;
         if (LPWSTR* wargv = CommandLineToArgvW(GetCommandLineW(), &wargc)) {
+            if (wargc >= 2 && std::wstring_view(wargv[1]) == L"--read-copy") {
+                int status=wargc==3 ? tv::Transfer::readUserClipboard(wargv[2]) : 1;
+                LocalFree(wargv);
+                return status;
+            }
             if (wargc >= 2 && std::wstring_view(wargv[1]) == L"--setup") {
                 LocalFree(wargv);
                 return installer::runInstaller(instance, show);
@@ -300,12 +296,6 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR args, int show) {
             if (wargc >= 2 && std::wstring_view(wargv[1]) == L"--panel") {
                 LocalFree(wargv);
                 return tv::runPanel(instance, args ? args : L"", show);
-            }
-            if (wargc >= 2 && std::wstring_view(wargv[1]) == L"--apply-update") {
-                std::vector<std::wstring> uargs;
-                for (int i = 1; i < wargc; ++i) uargs.emplace_back(wargv[i]);
-                LocalFree(wargv);
-                return tv::updater::runApplyUpdate(uargs);
             }
             if (wargc >= 2 && std::wstring_view(wargv[1]) == L"--install-vdd") {
                 std::vector<std::wstring> vargs;
@@ -386,7 +376,6 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR args, int show) {
     int result = 0;
     std::thread host;
     std::thread bridge;
-    std::thread updatePoller(pollUpdateStateLoop);
     if (serviceMode) bridge = std::thread(tv::runWgcTrayBridgeServer, std::cref(quitting));
     if (!serviceMode) {
         host = std::thread([&]{
@@ -438,7 +427,6 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR args, int show) {
     quitting = true;
     if (stopEvent) SetEvent(stopEvent);
     if (serviceStartup.joinable()) serviceStartup.join();
-    if (updatePoller.joinable()) updatePoller.join();
     if (bridge.joinable()) bridge.join();
     if (host.joinable()) host.join();
     if (stopEvent) {

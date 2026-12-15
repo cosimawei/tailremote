@@ -24,6 +24,7 @@ void invalidateControl(int id);
 void discardPanelTarget();
 void applyTextRenderingParams();
 void activate(int id);
+void positionPendingViewers();
 void connectPeer(size_t i);
 void wakePeerAt(size_t i);
 extern bool startupShowVddGuide, startupManualCheck, startupSilentCheck;
@@ -122,6 +123,7 @@ void pumpDirectToggleQueue();
 void toggleDirectOptimistic(bool next);
 void beginDiscovery(bool background = false);
 void showPeers(std::optional<std::vector<Peer>> &result, bool complete = true);
+void openFiles(const std::wstring &url);
 bool openUrl(const std::wstring &url, bool appMode = false);
 
 // PanelDraw.cpp
@@ -134,6 +136,7 @@ bool peerRelayInfo(const Peer &peer, std::string &regionOut);
 std::wstring peerRelaySubtitle(const Peer &peer, std::string &relayTagOut);
 RECT peerRelayLinkRect(size_t index);
 RECT peerNameRect(size_t index);
+RECT peerFilesRect(size_t index);
 void openTroubleshootingDocs();
 
 // PanelMessages.cpp

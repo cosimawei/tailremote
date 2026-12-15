@@ -1,3 +1,4 @@
+@charset "UTF-8";
 :root {
   color-scheme: dark;
   --bg: #09090b;
@@ -850,6 +851,18 @@ body.view-mode {
   font-size: 12.5px;
   font-weight: 550;
 }
+.tqResume {
+  border: 0;
+  border-radius: 6px;
+  padding: 4px 8px;
+  font: inherit;
+  color: #fff;
+  background: #16614c;
+  cursor: pointer;
+}
+.tqResume:hover {
+  background: #20775e;
+}
 .tqCancel {
   flex: none;
   border: 0;
@@ -1602,6 +1615,21 @@ dialog select:hover {
   padding: 7px 0;
   gap: 12px;
 }
+.shortcutGrid {
+  display: grid;
+  gap: 5px;
+  margin: 8px 0;
+}
+.shortcutGrid button {
+  min-height: 32px;
+  font-size: 13px;
+  padding: 4px 2px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--ink);
+  background: rgba(255,255,255,.06);
+}
+.shortcutGrid button:hover { background: var(--accent-soft); }
 #panelContent .sub {
   margin: 8px 0 4px;
 }

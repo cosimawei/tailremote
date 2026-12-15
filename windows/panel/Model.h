@@ -21,6 +21,10 @@ struct Peer {
     bool canWake = false;
     std::string mac;
     std::string lastSeen;
+    std::wstring displayName() const {
+        const auto label = dns.substr(0, dns.find(L'.'));
+        return label.empty() ? name : label;
+    }
     bool operator==(const Peer &) const = default;
 };
 struct DirectAddress {

@@ -11,7 +11,7 @@
 namespace tv::host_detail {
 using Req = http::Request;
 using Res = http::Response;
-struct Active { std::string owner, displayID, hostIP; bool direct = false; std::shared_ptr<Session> session; };
+struct Active { std::string owner, displayID, hostIP; bool direct = false; std::shared_ptr<Session> session; std::string copyChannel; };
 using SessionMap = tv::FlatMap<std::string, Active>;
 using AuthFailures = tv::FlatMap<std::string, std::vector<std::chrono::steady_clock::time_point>>;
 void reply(Res& res, const MutJsonDoc& body, int status = 200);

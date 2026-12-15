@@ -1,11 +1,11 @@
 <!doctype html>
 <html lang="en">
   <head>
-    <meta charset="utf-8" />
+    <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content" />
     <meta name="color-scheme" content="dark" />
     <meta name="theme-color" content="#09090b" />
-    <title>TailRemote</title>
+    <title>TailRemote Custom 2.1.2</title>
     <link rel="manifest" href="/viewer.webmanifest" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="apple-touch-icon" href="/icon-180.png" />
@@ -179,6 +179,19 @@
           <span class="btnLabel" data-i18n="toolbar.display">Display</span>
           <span class="badgeDot" id="displayMismatchDot" hidden aria-hidden="true"></span>
         </button>
+        <input id="uploadPicker" type="file" multiple hidden>
+        <button id="fileCenter" type="button" hidden title="双向文件传输" aria-label="文件传输">
+          <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2 5h12l-3-3M14 11H2l3 3"/>
+          </svg>
+          <span class="btnLabel">文件传输</span>
+        </button>
+        <button type="button" id="uploadButton" data-i18n-title="transfer.pickHelp" data-i18n-aria="transfer.pick">
+          <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 10V2M4.5 5.5 8 2l3.5 3.5M2 10v3a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-3"/>
+          </svg>
+          <span class="btnLabel" data-i18n="transfer.pick">Upload</span>
+        </button>
         <button id="qualityButton" aria-haspopup="dialog" aria-expanded="false">
           <svg class="icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M2.5 4.5h7m2.5 0h1.5M2.5 11.5h1.5m2.5 0h7" />
@@ -212,16 +225,7 @@
           </svg>
           <span class="btnLabel" data-i18n="toolbar.keys">Keys</span>
         </button>
-        <button id="updateButton" class="iconOnly" hidden aria-haspopup="dialog" aria-expanded="false" aria-label="Update host" data-i18n-aria="update.buttonAria" title="Update host" data-i18n-title="update.buttonAria">
-          <svg class="icon update-idle" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="8" cy="8" r="6" />
-            <path d="M8 10.5V5.5M5.75 7.75 8 5.5l2.25 2.25" />
-          </svg>
-          <svg class="icon update-progress" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <circle class="ring-track" cx="8" cy="8" r="6" stroke="currentColor" stroke-opacity="0.22" stroke-width="1.6" />
-            <circle class="ring-fill" cx="8" cy="8" r="6" stroke="#60a5fa" stroke-width="1.8" stroke-linecap="round" pathLength="100" />
-          </svg>
-        </button>
+
         <span class="divider" aria-hidden="true"></span>
         <button id="full" aria-label="Toggle full screen" data-i18n-aria="toolbar.fullscreenAria">
           <svg class="icon icon-enter" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

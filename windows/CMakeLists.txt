@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-set(TAILREMOTE_VERSION "2.0.0" CACHE STRING "Release version (e.g. 1.0.2 or v1.0.2)")
+set(TAILREMOTE_VERSION "2.1.2" CACHE STRING "Release version (e.g. 1.0.2 or v1.0.2)")
 string(REGEX REPLACE "^[vV]" "" _tv_ver "${TAILREMOTE_VERSION}")
 if(_tv_ver MATCHES "^([0-9]+\\.[0-9]+\\.[0-9]+)")
   set(TV_NUMERIC_VERSION "${CMAKE_MATCH_1}")
@@ -66,11 +66,12 @@ add_library(media STATIC
   host/media/EncoderSelection.cpp
 )
 target_sources(media INTERFACE $<TARGET_OBJECTS:noeh_stubs>)
-target_include_directories(media PUBLIC host)
+target_include_directories(media PUBLIC host host/media host/rtc host/transfer host/cli host/updater)
 target_compile_definitions(media PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
 if(MSVC)
   target_link_options(media PUBLIC $<$<NOT:$<CONFIG:Debug>>:/NODEFAULTLIB:libucrt.lib>)
 endif()
+target_compile_options(media PRIVATE /utf-8)
 target_link_libraries(media PUBLIC $<$<NOT:$<CONFIG:Debug>>:ucrt.lib> advapi32 d3d11 d3dcompiler dxgi shcore windowsapp mfplat mfuuid ole32 oleaut32)
 add_executable(tailremote-probe EXCLUDE_FROM_ALL host/probe.cpp)
 target_link_libraries(tailremote-probe PRIVATE media)
@@ -150,7 +151,7 @@ add_library(host STATIC
   host/VirtualDisplay.cpp
   host/VirtualDisplayPackage.cpp
 )
-target_link_libraries(host PUBLIC rtc winhttp wtsapi32 wintrust version setupapi newdev windowscodecs powrprof)
+target_link_libraries(host PUBLIC rtc winhttp userenv wtsapi32 wintrust version setupapi newdev windowscodecs powrprof)
 
 add_executable(TailRemote WIN32
   host/Main.cpp
@@ -184,6 +185,13 @@ target_link_options(tailremote-cli PRIVATE /NODEFAULTLIB /ENTRY:mainCRTStartup /
 target_link_libraries(tailremote-cli PRIVATE kernel32)
 set_target_properties(tailremote-cli PROPERTIES OUTPUT_NAME "tailremote" SUFFIX ".com")
 
+add_custom_target(native_files ALL
+  COMMAND "$ENV{WINDIR}/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /codepage:65001
+    /target:winexe /optimize+ /platform:x64 /win32icon:Packaging\\TailRemote.ico /win32manifest:panel\\app.manifest
+    /reference:System.Net.Http.dll /reference:System.Web.Extensions.dll
+    "/out:$<TARGET_FILE_DIR:TailRemote>/TailRemote.Files.exe" panel\\FileClient.cs panel\\FileWindow.cs panel\\CopyReceiver.cs
+  WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" VERBATIM)
+
 add_custom_target(sync_web ALL
   COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_FILE_DIR:TailRemote>/Web"
   COMMAND ${CMAKE_COMMAND} -E copy_directory
@@ -205,6 +213,16 @@ endif()
 option(TAILREMOTE_BUILD_TESTS "Build Windows unit tests" OFF)
 if(TAILREMOTE_BUILD_TESTS)
   enable_testing()
+  add_executable(test_directory tests/test_directory.cpp)
+  target_include_directories(test_directory PRIVATE host)
+  target_compile_options(test_directory PRIVATE /utf-8)
+  add_test(NAME test_directory COMMAND test_directory)
+  add_executable(test_clipboard_read EXCLUDE_FROM_ALL tests/test_clipboard_read.cpp)
+  target_link_libraries(test_clipboard_read PRIVATE host)
+  add_executable(test_disconnect_lock tests/test_disconnect_lock.cpp)
+  target_compile_options(test_disconnect_lock PRIVATE /utf-8)
+  target_include_directories(test_disconnect_lock PRIVATE host)
+  add_test(NAME test_disconnect_lock COMMAND test_disconnect_lock)
 
   add_executable(test_json tests/test_json.cpp)
   target_include_directories(test_json PRIVATE host)

@@ -10,7 +10,21 @@ std::wstring toLowerCopy(std::wstring_view s) {
     return out;
 }
 
-bool focusExistingPeerWindow(const std::wstring &peerName) {
+// 浏览器复用已有进程时可能忽略启动位置，待页面标题就绪再校正一次。
+struct PendingViewer { std::wstring name; HMONITOR monitor; ULONGLONG until; };
+std::vector<PendingViewer> pendingViewers;
+tv::FlatMap<std::wstring,std::wstring> copyChannels;
+
+void ensureCopyReceiver(const std::wstring &url,const std::wstring &helper,const std::wstring &channel) {
+    if (channel.empty()) return;
+    const auto name=L"Local\\TailRemote.Copy."+channel;
+    if (HANDLE h=OpenMutexW(SYNCHRONIZE,FALSE,name.c_str())) { CloseHandle(h); return; }
+    const auto args=L"\"" + url + L"\" --receive " + channel;
+    if ((INT_PTR)ShellExecuteW(window,L"open",helper.c_str(),args.c_str(),nullptr,SW_SHOWNOACTIVATE)<=32)
+        MessageBoxW(window,L"文件接收器未能启动。请确认安装目录内有 TailRemote.Files.exe。",L"TailRemote",MB_ICONWARNING);
+}
+
+bool focusExistingPeerWindow(const std::wstring &peerName, HMONITOR monitor, bool activate = true) {
     if (peerName.empty())
         return false;
     struct FindCtx {
@@ -46,9 +60,24 @@ bool focusExistingPeerWindow(const std::wstring &peerName) {
 
     if (!ctx.found)
         return false;
-    if (IsIconic(ctx.found))
-        ShowWindow(ctx.found, SW_RESTORE);
-    SetForegroundWindow(ctx.found);
+    if (activate && IsIconic(ctx.found)) ShowWindow(ctx.found, SW_RESTORE);
+    MONITORINFO mi{sizeof mi};
+    if (MonitorFromWindow(ctx.found, MONITOR_DEFAULTTONEAREST) != monitor &&
+        GetMonitorInfoW(monitor, &mi) && !IsIconic(ctx.found)) {
+        const bool zoomed = IsZoomed(ctx.found);
+        if (zoomed) ShowWindow(ctx.found, SW_RESTORE);
+        RECT r{};
+        if (GetWindowRect(ctx.found, &r)) {
+            const auto &area = mi.rcWork;
+            int w = std::min(r.right - r.left, area.right - area.left);
+            int h = std::min(r.bottom - r.top, area.bottom - area.top);
+            SetWindowPos(ctx.found, nullptr, area.left + (area.right - area.left - w) / 2,
+                         area.top + (area.bottom - area.top - h) / 2, w, h,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        if (zoomed) ShowWindow(ctx.found, SW_MAXIMIZE);
+    }
+    if (activate) SetForegroundWindow(ctx.found);
     return true;
 }
 std::wstring findInstalledChrome() {
@@ -323,14 +352,25 @@ void showPeers(std::optional<std::vector<Peer>> &result, bool complete) {
     render(changed);
 }
 
+void openFiles(const std::wstring &url) {
+    wchar_t self[MAX_PATH]{};
+    const auto len = GetModuleFileNameW(nullptr, self, MAX_PATH);
+    if (!len || len >= MAX_PATH || url.find_first_of(L"\" \t\r\n") != url.npos) return;
+    const auto exe = tv::fs::join(tv::fs::parentPath(self), L"TailRemote.Files.exe");
+    const auto args = L"\"" + url + L"\" " + std::to_wstring(reinterpret_cast<uintptr_t>(window));
+    if ((INT_PTR)ShellExecuteW(window, L"open", exe.c_str(), args.c_str(), nullptr, SW_SHOWNORMAL) <= 32)
+        openUrl(url + L"/files", true);
+}
+
+static std::wstring browserAppArgs(const std::wstring &url) {
+    MONITORINFO mi{sizeof mi};
+    if (!GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &mi))
+        return L"--app=" + url;
+    return L"--window-position=" + std::to_wstring(mi.rcWork.left + px(24)) + L"," +
+           std::to_wstring(mi.rcWork.top + px(24)) + L" --app=" + url;
+}
+
 bool openUrl(const std::wstring &url, bool appMode) {
-    if (appMode) {
-        if (auto chrome = findInstalledChrome(); !chrome.empty()) {
-            const std::wstring arg = L"--app=" + url;
-            if ((INT_PTR)ShellExecuteW(window, L"open", chrome.c_str(), arg.c_str(), nullptr, SW_SHOWNORMAL) > 32)
-                return true;
-        }
-    }
     wchar_t browser[MAX_PATH]{};
     DWORD len = ARRAYSIZE(browser);
     if (SUCCEEDED(AssocQueryStringW(ASSOCF_IS_PROTOCOL, ASSOCSTR_EXECUTABLE, L"https", nullptr, browser, &len)) &&
@@ -340,13 +380,33 @@ bool openUrl(const std::wstring &url, bool appMode) {
             ch = towlower(ch);
         if (fname.size() > 4 && fname.compare(fname.size() - 4, 4, L".exe") == 0 &&
             fname != L"openwith.exe" && fname != L"launchwinapp.exe" && fname != L"rundll32.exe") {
-            const bool isChromium = (fname == L"msedge.exe" || fname == L"chrome.exe" || fname == L"brave.exe");
-            const std::wstring arg = (appMode && isChromium) ? (L"--app=" + url) : (L"\"" + url + L"\"");
+            const bool isChromium = (fname == L"msedge.exe" || fname == L"chrome.exe" || fname == L"brave.exe" ||
+                fname == L"vivaldi.exe" || fname == L"helium.exe" || fname == L"chromium.exe");
+            if (appMode && !isChromium) {
+                if (auto chrome = findInstalledChrome(); !chrome.empty()) {
+                    const auto args=browserAppArgs(url);
+                    if ((INT_PTR)ShellExecuteW(window,L"open",chrome.c_str(),args.c_str(),nullptr,SW_SHOWNORMAL)>32)
+                        return true;
+                }
+            }
+            const std::wstring arg = (appMode && isChromium) ? browserAppArgs(url) : (L"\"" + url + L"\"");
             if ((INT_PTR)ShellExecuteW(window, L"open", browser, arg.c_str(), nullptr, SW_SHOWNORMAL) > 32)
                 return true;
         }
     }
+    if (appMode) {
+        const auto chrome=findInstalledChrome();
+        if (!chrome.empty() && (INT_PTR)ShellExecuteW(window,L"open",chrome.c_str(),browserAppArgs(url).c_str(),nullptr,SW_SHOWNORMAL)>32)
+            return true;
+    }
     return (INT_PTR)ShellExecuteW(window, nullptr, url.c_str(), nullptr, nullptr, SW_SHOWNORMAL) > 32;
+}
+
+void positionPendingViewers() {
+    std::erase_if(pendingViewers, [](const PendingViewer &item) {
+        return GetTickCount64() >= item.until || focusExistingPeerWindow(item.name, item.monitor, false);
+    });
+    if (pendingViewers.empty()) KillTimer(window, 901);
 }
 
 void connectPeer(size_t i) {
@@ -367,12 +427,30 @@ void connectPeer(size_t i) {
             SetTimer(window, 9, UINT(nextExpiry - cur + 50), nullptr);
         invalidateControl(FirstPeer + int(i));
     };
-    if (focusExistingPeerWindow(peers[i].name)) {
-        armCooldown(600);
-        return;
-    }
+    const auto monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
     auto url = L"https://" + peers[i].dns + L":7443";
-    if (openUrl(url, /*appMode=*/true)) {
+    GUID guid{};
+    wchar_t id[40]{}, self[MAX_PATH]{};
+    std::wstring channel, helper;
+    const auto len=GetModuleFileNameW(nullptr,self,MAX_PATH);
+    if (len && len<MAX_PATH) helper=tv::fs::join(tv::fs::parentPath(self),L"TailRemote.Files.exe");
+    if (focusExistingPeerWindow(peers[i].name, monitor)) {
+        const auto previous=copyChannels.find(url);
+        if (previous!=copyChannels.end()) {
+            ensureCopyReceiver(url,helper,previous->second);
+            armCooldown(600);
+            return;
+        }
+        // 普通浏览器窗口没有配对标识，重新由面板打开一次以建立配对。
+    }
+    if (SUCCEEDED(CoCreateGuid(&guid)) && StringFromGUID2(guid,id,40)) channel=std::wstring(id+1,36);
+    if (openUrl(channel.empty()?url:url+L"/#tr-copy="+channel, /*appMode=*/true)) {
+        if (!channel.empty()) {
+            copyChannels[url]=channel;
+            ensureCopyReceiver(url,helper,channel);
+        }
+        pendingViewers.push_back({peers[i].name, monitor, now + 15000});
+        SetTimer(window, 901, 150, nullptr);
         armCooldown(3000);
     } else {
         MessageBoxW(window, T(tv::i18n::Key::ErrOpenBrowser).c_str(), T(tv::i18n::Key::AppTitle).c_str(),
@@ -491,17 +569,7 @@ void activate(int id) {
         }
         return;
     }
-    case FooterVersion: {
-        const bool isInFlight = dialogs.updateApplyBusy || model.updateState == "downloading" ||
-                                model.updateState == "verifying" || model.updateState == "installing";
-        if (isInFlight) return;
-        if (model.updateState == "available" || model.updateState == "error") {
-            startUpdateInstall();
-        } else {
-            startUpdateCheck(true);
-        }
-        return;
-    }
+    case FooterVersion: return;
     case TabTailscale:
     case TabDirect: {
         ShareTab next = id == TabDirect ? ShareTab::Direct : ShareTab::Tailscale;

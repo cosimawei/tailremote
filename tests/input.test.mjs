@@ -135,6 +135,16 @@ function createStageHarness(extraOpts = {}) {
   return { sent, input, stage, dispatchKey, dispatchPaste, dispatchStage, dispatchWindow };
 }
 
+test('mouse side buttons cancel local navigation and release on blur', () => {
+  const {sent,dispatchKey,input}=createStageHarness();
+  for(const button of [3,4]) {
+    assert.ok(dispatchKey('mousedown',{button,clientX:10,clientY:10}).prevented);
+    assert.ok(dispatchKey('auxclick',{button}).prevented);
+    input.releaseAll();
+    assert.deepEqual(sent.splice(0).filter(e=>e.type==='pointer').map(e=>[e.button,e.action]),[[button,'down'],[button,'up']]);
+  }
+});
+
 test('hardwareKey forwards Chromium dead keys (keyCode 229, key === "Dead")', () => {
   const { sent, dispatchKey } = createStageHarness();
 
@@ -682,4 +692,18 @@ test('Non-Windows host passes Ctrl+Alt+End and Ctrl+Alt+Delete through as normal
       ['key', 'down', 'Delete'],
     ]);
   }
+});
+
+test('desktop shortcut releases modifiers in reverse order and preserves held keys', () => {
+  const {input,sent,dispatchKey}=createStageHarness();
+  input.sendShortcut(['ControlLeft','ShiftLeft','Escape']);
+  assert.deepEqual(sent.map(e=>[e.code,e.action]),[
+    ['ControlLeft','down'],['ShiftLeft','down'],['Escape','down'],
+    ['Escape','up'],['ShiftLeft','up'],['ControlLeft','up']]);
+  sent.length=0;
+  dispatchKey('keydown',{code:'AltLeft',key:'Alt',altKey:true});
+  input.sendShortcut(['AltLeft','Tab']);
+  assert.deepEqual(sent.map(e=>e.code),['AltLeft','Tab','Tab']);
+  input.releaseAll();
+  assert.equal(sent.at(-1).action,'up');
 });

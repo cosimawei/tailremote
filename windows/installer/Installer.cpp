@@ -185,7 +185,7 @@ void drawText(const std::wstring &txt, IDWriteTextFormat *fmt, float x, float y,
     if (FAILED(gDW->CreateTextLayout(txt.c_str(), UINT32(txt.size()), fmt, w, h, &lo))) return;
     lo->SetTextAlignment(align);
     lo->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-    lo->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    lo->SetWordWrapping(gState == State::Error && txt == gErrorMsg ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP);
     DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
     ComPtr<IDWriteInlineObject> ell;
     gDW->CreateEllipsisTrimmingSign(fmt, &ell);
@@ -392,7 +392,18 @@ void startWork() {
                 GetExitCodeProcess(sei.hProcess, &code);
                 CloseHandle(sei.hProcess);
                 ok = (code == 0);
-                if (!ok) err = L"Setup operation failed (code " + std::to_wstring(code) + L").";
+                if (code > serviceErrorBase && code <= serviceErrorBase + 9) {
+                    const auto step = code - serviceErrorBase;
+                    const bool zh = gLang.starts_with("zh");
+                    if (step == 7)
+                        err = zh ? L"远程解锁服务正在删除，请重启后重试。" : L"Service pending removal. Restart Windows and retry.";
+                    else {
+                        const wchar_t* reason = step == 3 || step == 4
+                            ? (zh ? L"远程解锁服务启动失败" : L"Remote Unlock failed to start")
+                            : (zh ? L"远程解锁服务注册失败" : L"Remote Unlock registration failed");
+                        err = std::wstring(reason) + L" (" + std::to_wstring(step) + L")";
+                    }
+                } else if (!ok) err = L"Setup operation failed (code " + std::to_wstring(code) + L").";
             }
         }
         auto *errPtr = err.empty() ? nullptr : new std::wstring(err);
@@ -460,7 +471,7 @@ void paintWindow() {
             drawText(msg, gFmtSemi.Get(), pxf(48.0f), pxf(158.0f), float(cw) - pxf(96.0f), pxf(26.0f), cGood,
                      DWRITE_TEXT_ALIGNMENT_CENTER);
         } else if (gState == State::Error) {
-            drawText(gErrorMsg, gFmtRegular.Get(), pxf(48.0f), pxf(158.0f), float(cw) - pxf(96.0f), pxf(26.0f), cWarn,
+            drawText(gErrorMsg, gFmtRegular.Get(), pxf(36.0f), pxf(130.0f), float(cw) - pxf(72.0f), pxf(82.0f), cWarn,
                      DWRITE_TEXT_ALIGNMENT_CENTER);
         }
 
@@ -746,7 +757,7 @@ int installer::runInstaller(HINSTANCE instance, int show) {
         std::wstring err;
         bool ok = performInstall(workerDir, workerSvc, workerDesk, err);
         CoUninitialize();
-        return ok ? 0 : 1;
+        return ok ? 0 : (serviceInstallError ? int(serviceInstallError) : 1);
     }
     if (runUninstallWorker) {
         std::wstring err;

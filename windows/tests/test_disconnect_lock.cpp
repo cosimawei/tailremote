@@ -1,0 +1,50 @@
+#include "DisconnectLock.h"
+#include "FileCopyIntent.h"
+int main() {
+    tv::FileCopyIntent copy;
+    uint8_t event[]={5,2,0,4,'K','e','y','C'};
+    if (!copy.copyKey(event,8) || copy.copyKey(event,7)) return 10;
+    event[1]=18;
+    if (!copy.copyKey(event,8)) return 11;
+    event[7]='X';
+    if (copy.copyKey(event,8)) return 12;
+    if (copy.eligible(20,100)) return 13;
+    copy.begin(20,100);
+    if (copy.eligible(20,110) || !copy.eligible(21,120) || copy.eligible(21,5101)) return 14;
+    copy.begin(21,6000);
+    auto prior=copy.eligible(22,6001);
+    copy.begin(21,6050);
+    if (copy.finish(prior,false,6060)) return 17;
+    if (!copy.eligible(22,6100)) return 15;
+    auto ticket=copy.eligible(22,6100);
+    if (copy.finish(ticket,true,6110) || copy.eligible(23,6150)!=ticket) return 18;
+    if (!copy.finish(ticket,false,6160) || copy.finish(ticket,false,6170)) return 19;
+    if (copy.eligible(23,6200)) return 16;
+    copy.begin(23,7000);
+    copy.finish(copy.eligible(24,7100),true,7100);
+    if (copy.eligible(25,8600)) return 20;
+    auto timeout=copy.take(8601);
+    if (!timeout || timeout->find("error")==std::string::npos || copy.take(8602)) return 21;
+    copy.begin(30,9000);
+    auto old=copy.eligible(31,9200);
+    if (!copy.finish(old,false,9210,"first") || copy.pending(9220)) return 22;
+    copy.begin(31,9300);
+    if (copy.take(9301) || copy.finish(old,false,9302,"stale")) return 23;
+    if (!copy.finish(copy.eligible(32,9400),false,9410,"second")) return 24;
+    if (copy.take(9600)!="second" || copy.take(9601)) return 25;
+    copy.begin(40,10000);
+    copy.finish(copy.eligible(41,10100),false,10200,"late");
+    if (copy.take(20201)) return 26;
+    copy.begin(50,21000);
+    copy.finish(copy.eligible(51,21100),false,21200,R"({"entries":[]})");
+    if (copy.take(21201) || copy.pending(21202)) return 27;
+    tv::DisconnectLock state;
+    if (state.consume(true)) return 1;
+    state.connected();
+    state.connected();
+    if (state.consume(false)) return 2;
+    if (!state.consume(true) || state.consume(true)) return 3;
+    state.connected();
+    if (!state.consume(true)) return 4;
+    return 0;
+}

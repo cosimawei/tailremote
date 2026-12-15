@@ -201,6 +201,92 @@ class HTTPContract(unittest.TestCase):
     def test_disconnect_fin_cleanup(self): self.interrupted()
     def test_disconnect_reset_cleanup(self): self.interrupted(reset=True)
     def test_chunked_premature_eof_cleanup(self): self.interrupted(chunked=True)
+    def test_stream_clipboard_and_drop_paths(self):
+        part = '/api/files/part'
+        data = payload(2 * 1024 * 1024 + 11)
+        headers = {'X-Filename': quote('资料.bin'), 'X-Total': str(len(data)), 'X-Upload-Id': 'c' * 32,
+                   'X-Transfer-Id': 'tr-paste', 'X-Destination': 'clipboard', 'X-Offset': '0'}
+        self.assertEqual(self.post(part, data[:500], headers=headers)[0], 200)
+        headers['X-Offset'] = '500'
+        wrong = {**headers, 'X-Destination': 'desktop'}
+        self.assertEqual(self.post(part, data[500:600], headers=wrong)[0], 409)
+        result = self.post(part, data[500:], headers=headers)
+        self.assertEqual(json.loads(result[2])['path'], 'tr-paste/资料.bin')
+        self.assertEqual((self.files / 'tr-paste' / '资料.bin').read_bytes(), data)
+        drop = {**headers, 'X-Offset': '0', 'X-Upload-Id': 'd' * 32, 'X-Destination': 'desktop',
+                'X-Relative-Path': quote('拖放/子目录/资料.bin')}
+        self.assertEqual(self.post(part, data, headers=drop)[0], 200)
+        self.assertEqual((self.files / '拖放' / '子目录' / '资料.bin').read_bytes(), data)
+
+    def test_file_manager_isolated_transfer(self):
+        path = quote(str(self.files))
+        folder = self.files / '中文 + 资料'
+        directory = quote(str(folder))
+        create = '/api/files/mkdir?path=' + path + '&name=' + quote(folder.name)
+        self.assertEqual(self.post(create)[0], 200)
+        self.assertEqual(self.post(create)[0], 409)
+        self.assertEqual(self.post('/api/files/list?path='+quote(str(self.root)))[0], 403)
+        self.assertEqual(self.post('/api/files/list?path='+directory)[0], 200)
+        data = payload(3 * 1024 * 1024 + 9)
+        headers = {'X-Upload-Id':'e'*32, 'X-Filename':quote('测试.bin'), 'X-Total':str(len(data)),
+                   'X-Directory':directory, 'X-Offset':'0', 'Origin':self.origin}
+        url = '/api/files/part'
+        split = 800001
+        with Wire(self.port) as c:
+            c.send(self.header(url, 'POST', headers, data))
+            c.send(data[:split])
+            c.sock.shutdown(socket.SHUT_WR)
+            self.assertEqual(c.response()[0], 400)
+        query = self.post(url, b'', headers={**headers, 'X-Query':'1'})
+        self.assertEqual(json.loads(query[2])['offset'], split)
+        self.assertEqual(self.post(url, data[split:], headers={**headers, 'X-Offset':str(split)})[0], 200)
+        self.assertEqual((folder / '测试.bin').read_bytes(), data)
+        listing = json.loads(self.post('/api/files/list?path='+directory)[2])
+        self.assertEqual(listing['entries'][0]['size'], len(data))
+        read = '/api/files/read?path=' + directory + '&name=' + quote('测试.bin')
+        self.assertEqual(self.post(read, b'', headers={'Range':'bytes=800001-'})[2], data[split:])
+        empty = {**headers, 'X-Upload-Id':'f'*32, 'X-Total':'0'}
+        self.assertEqual(self.post(url, b'', headers=empty)[0], 200)
+        self.assertEqual((folder / '测试 (1).bin').read_bytes(), b'')
+        self.assertEqual(json.loads(self.request('/api/status')[2])['connections'], 0)
+
+    def test_resume_parts(self):
+        path = '/api/files/part'
+        data = payload(512 * 1024 + 81)
+        headers = {'X-Upload-Id': 'a' * 32, 'X-Filename': quote('续传.bin'), 'X-Total': str(len(data))}
+        def part(start, body):
+            return self.post(path, body, headers={**headers, 'X-Offset': str(start)})
+        split = 512 * 1024
+        self.assertEqual(part(split, data[split:])[0], 410)
+        for _ in range(2):
+            response = part(0, data[:split])
+            self.assertEqual(response[0], 200, response[2])
+            self.assertEqual(json.loads(response[2])['offset'], split)
+        self.assertEqual(part(split + 1, data[split+1:])[0], 409)
+        for _ in range(2):
+            response = part(split, data[split:])
+            self.assertEqual(response[0], 200, response[2])
+            self.assertEqual(json.loads(response[2])['offset'], len(data))
+        self.assertEqual((self.files / '续传.bin').read_bytes(), data)
+        self.assertEqual(len(list(self.files.glob('续传*.bin'))), 1)
+        headers['X-Upload-Id'] = 'b' * 32
+        self.assertEqual(part(0, data[:30])[0], 200)
+        self.assertEqual(self.post(path, b'', headers={**headers, 'X-Cancel': '1'})[0], 200)
+        self.assertEqual(len(list(self.files.glob('续传*.bin'))), 1)
+
+    def test_download_ranges(self):
+        path = '/api/files/download?token=known'
+        data = payload(12345)
+        (self.files / '文件 café.png').write_bytes(data)
+        tag = self.request(path, 'HEAD')[1]['etag']
+        for spec, expected in [('10-', data[10:]), ('11-42', data[11:43]), ('-5', data[-5:])]:
+            status, headers, body = self.request(path, headers={'Range': 'bytes='+spec, 'If-Range': tag})
+            self.assertEqual(status, 206)
+            self.assertEqual(body, expected)
+            self.assertEqual(headers['accept-ranges'], 'bytes')
+        self.assertEqual(self.request(path, headers={'Range': 'bytes=12345-'})[0], 416)
+        self.assertEqual(self.request(path, headers={'Range': 'bytes=5-', 'If-Range': 'old'})[2], data)
+
     def test_large_download_utf8_unknown_token(self):
         b = payload(8*1024*1024+97); (self.files / '文件 café.png').write_bytes(b)
         r = self.request('/api/files/download?token=known'); self.assertEqual(r[0], 200); self.assertEqual(r[2], b)
@@ -256,6 +342,33 @@ class HTTPContract(unittest.TestCase):
                 self.assertEqual(self.request(path, 'POST', h)[0], 403)
         with Wire(self.port) as c:
             c.send('GET / HTTP/1.1\r\n\r\n'); self.assertEqual(c.response()[0], 403)
+    def test_unpaired_clipboard_files(self):
+        self.assertEqual(self.post('/api/files/copied')[0],404)
+        self.assertEqual(self.post('/api/files/copied',headers={'X-Copy-Channel':'a'*36})[0],404)
+        self.assertEqual(self.post('/api/files/copied',headers={'Origin':'https://example.org'})[0],403)
+
+    def test_custom_updates_disabled(self):
+        for path in ('/api/update/check','/api/update/install'):
+            self.assertEqual(self.post(path)[0],404)
+        status = json.loads(self.request('/api/status')[2])
+        self.assertTrue(status['update']['current'])
+        self.assertEqual(status['update']['state'],'idle')
+
+    def test_device_directory_scope(self):
+        (self.web/'devices.html').write_bytes(b'device directory')
+        self.assertEqual(self.request('/devices')[2], b'device directory')
+        status, _, data = self.post('/api/devices')
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(data), {'host':'', 'devices':[]})
+        self.assertEqual(self.post('/api/devices', headers={'Origin':'https://example.org'})[0],403)
+        self.assertEqual(self.post('/api/devices', headers={'X-Forwarded-For':'100.64.1.2'})[0],403)
+        self.assertEqual(self.post('/api/devices/wake', b'{"dns":"unknown"}')[0],404)
+        p, token = self.enable()
+        headers = {'Origin':f'http://127.0.0.1:{p}', 'Cookie':'tr_direct='+token}
+        self.assertEqual(self.request('/devices',port=p,headers=headers)[0],403)
+        for route in ['/api/devices','/api/devices/wake']:
+            self.assertEqual(self.post(route,port=p,headers=headers)[0],403)
+
     def test_direct_bootstrap_cookie_and_auth(self):
         p, token = self.enable(); origin = f'http://127.0.0.1:{p}'
         r = self.request('/?token='+token+'&other=value', port=p)
@@ -274,8 +387,12 @@ class HTTPContract(unittest.TestCase):
         self.assertEqual(r[0],200); self.assertIn('tr_direct='+token,r[1]['set-cookie'])
     def test_direct_file_auth_origin(self):
         p, token = self.enable(); cookie = {'Cookie':'tr_direct='+token}; origin=f'http://127.0.0.1:{p}'
+        for path in ['/api/files/list', '/api/files/mkdir', '/api/files/read', '/api/files/part']:
+            self.assertEqual(self.request(path, 'POST', {'Origin':origin}, port=p)[0], 401)
+            self.assertEqual(self.request(path, 'POST', cookie, port=p)[0], 403)
+        self.assertEqual(self.post('/api/files/list', headers=dict(cookie, Origin=origin), port=p)[0], 200)
         b=payload(32768); (self.files/'文件 café.png').write_bytes(b)
-        for path, method in [('/api/files/upload','POST'),('/api/files/download?token=known','GET')]:
+        for path, method in [('/api/files/upload','POST'),('/api/files/part','POST'),('/api/files/download?token=known','GET')]:
             r=self.request(path,method,{'Origin':origin},port=p); self.assertEqual(r[0],401); self.assertTrue(json.loads(r[2])['authRequired'])
         for h in [cookie,dict(cookie,Origin='http://wrong.test')]: self.assertEqual(self.request('/api/files/upload','POST',h,port=p)[0],403)
         self.upload('direct.bin',b,headers=dict(cookie,Origin=origin),port=p)

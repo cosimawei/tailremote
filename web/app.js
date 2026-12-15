@@ -68,7 +68,10 @@ function measureViewerHz() {
 
 const DEFAULTS = {
   codec: 'auto',
+  manualFps: 0,
   dataSaver: false,
+  ultraSaver: false,
+  smoothStream: true,
   audio: true,
   touch: 'trackpad',
   view: 'fit',
@@ -117,7 +120,10 @@ function startViewer() {
     return [30, 60, 90, 120].filter((f) => f <= cap);
   }
   function streamMode(p = prefs) {
+    if (p?.ultraSaver && host?.ultraSaver) return { fps: 15, maxBitrateMbps: 1 };
     const dataSaver = Boolean(p?.dataSaver);
+    if (!dataSaver && host?.platform === 'windows' && [60, 90, 120].includes(p?.manualFps))
+      return { fps: p.manualFps, maxBitrateMbps: null };
     const tiers = availableFps();
     return {
       fps: dataSaver ? 30 : tiers[tiers.length - 1] || 60,
@@ -144,7 +150,8 @@ function startViewer() {
     return hz;
   });
 
-  const prefKey = () => 'tailremote.display.' + display.id;
+  const compatibility = new URLSearchParams(location.search).get('compat') === '1';
+  const prefKey = () => (compatibility ? 'tailremote.compat.' : 'tailremote.display.') + display.id;
   function save() {
     if (!display || !prefs) return;
     try {
@@ -166,7 +173,7 @@ function startViewer() {
     const curH = isWin ? (display.pixelHeight || display.height) : display.height;
     const mismatch = !phoneViewer && (curW !== target.width || curH !== target.height);
     $('displayMismatchDot').hidden = !mismatch;
-    setLabel('qualityButton', prefs.dataSaver ? t('panel.dataSaver') : prefs.fps + ' fps');
+    setLabel('qualityButton', prefs.ultraSaver ? t('panel.ultraSaver') : prefs.dataSaver ? t('panel.dataSaver') : prefs.fps + ' fps');
     $('qualityButton').title = t('toolbar.streamTitle');
   }
 
@@ -307,11 +314,17 @@ function startViewer() {
       const status = await api('/api/status');
       if (!isSelectionCurrent(generation)) return;
       host = status;
+      document.title = host.name + ' · TailRemote';
+      $('fileCenter').hidden = !status.fileManager;
       if (completedUpdateVersion && status.update?.current !== completedUpdateVersion) {
         clearCompletedUpdateVersion();
       }
       receiveHostUpdate(host.update);
       if (hostUpdating) return;
+      if (host.sameDevice && location.pathname === '/') {
+        location.replace('/devices');
+        return;
+      }
       if (host.sameDevice) {
         showConnection(t('conn.sameDevice'), true);
         $('reconnect').hidden = true;
@@ -377,19 +390,23 @@ function startViewer() {
       if (parsed && typeof parsed === 'object') saved = parsed;
     } catch {}
     prefs = Object.fromEntries(Object.entries(DEFAULTS).map(([key, value]) => [key, saved[key] ?? value]));
+    if (![60, 90, 120].includes(prefs.manualFps)) prefs.manualFps = 0;
     if (saved.dataSaver === undefined) {
       const oldBitrate = String(saved.maxBitrate ?? '');
       prefs.dataSaver = oldBitrate === '1' || oldBitrate === '6' || (typeof saved.fps === 'number' && saved.fps <= 30);
     } else {
       prefs.dataSaver = Boolean(prefs.dataSaver);
     }
+    if (compatibility && host.platform === 'windows' && !Object.keys(saved).length)
+      Object.assign(prefs, { codec:'H264', dataSaver:true, ultraSaver:false, smoothStream:true, audio:false });
+    prefs.ultraSaver = Boolean(prefs.dataSaver && prefs.ultraSaver && host.ultraSaver);
     prefs.fps = streamMode(prefs).fps;
     const hostCodecs = Array.isArray(host.codecs) ? host.codecs : [];
     if (prefs.codec !== 'auto' && !hostCodecs.includes(prefs.codec)) prefs.codec = 'auto';
     localStorage.setItem('tailremote.lastDisplay', display.id);
-    const path = '/display/' + encodeURIComponent(display.id);
+    const path = '/display/' + encodeURIComponent(display.id) + (compatibility ? '?compat=1' : '');
     if (push) history.pushState(null, '', path);
-    else if (location.pathname !== path) history.replaceState(null, '', path);
+    else if (location.pathname + location.search !== path) history.replaceState(null, '', path);
     document.title =
       host.displays.length > 1
         ? host.name + ' · ' + display.name + ' · TailRemote'
@@ -418,6 +435,7 @@ function startViewer() {
         const mode = streamMode(prefs);
         const switchReq = api('/api/sessions/' + encodeURIComponent(prevSession.id) + '/display', 'POST', {
           displayId: display.id,
+          ...(host.smoothStream ? { smoothStream: prefs.smoothStream !== false } : {}),
           fps: mode.fps,
           maxBitrateMbps: mode.maxBitrateMbps,
           updateBitrate: true,
@@ -492,7 +510,7 @@ function startViewer() {
     load,
   });
   initSession({
-    touchViewer,
+    touchViewer, phoneViewer, compatibility,
     getHost,
     getDisplay,
     getPrefs,
@@ -522,6 +540,7 @@ function startViewer() {
     resetHevcAutoFallback();
     prefs.codec = 'H264';
     prefs.dataSaver = true;
+    prefs.ultraSaver = false;
     prefs.fps = streamMode(prefs).fps;
     save();
     refreshBadges();
@@ -559,7 +578,10 @@ function startViewer() {
   const zoom = touchViewer ? createZoom(stage, video) : createDesktopView(stage, video, $('desktopExtent'), () => (
     display && display.width > 0 ? display.pixelWidth / display.width : devicePixelRatio
   ));
+  $('fileCenter').onclick = () => window.open('/files', '_blank', 'noopener');
   transfer = installTransfer({
+    streaming: () => host?.fileManager === true,
+    canResume: () => host?.resumableUploads === true,
     stage,
     zoom,
     getCurrent,

@@ -99,7 +99,6 @@ void printHelp() {
         "  tailremote stop                    Stop the running TailRemote host\n"
         "  tailremote status                  Show host status, URL, displays, and online peers\n"
         "  tailremote url                     Print this device's HTTPS remote desktop URL\n"
-        "  tailremote update                  Check for updates and install if available\n"
         "  tailremote direct on [--port N]    Enable Direct Network (LAN / VPN) listener\n"
         "  tailremote direct off              Disable Direct Network listener\n"
         "  tailremote direct rotate-token     Generate a new Direct Network passcode\n"
@@ -125,62 +124,6 @@ int runUrl() {
         return fail(reason.empty() ? "Tailscale HTTPS URL is not ready yet." : reason);
     }
     std::fprintf(stdout, "%s\n", url.c_str());
-    std::fflush(stdout);
-    return 0;
-}
-
-int runUpdate() {
-    auto checkRes = localApi(L"POST", L"/api/update/check", R"({"manual":true})", 15000);
-    if (checkRes.status == 0) {
-        if (isHostNotRunningError(checkRes.winHttpError)) {
-            return fail("TailRemote is not running. Run `tailremote start` first.");
-        }
-        return fail(checkRes.winHttpError == ERROR_WINHTTP_TIMEOUT
-                        ? "Timed out waiting for TailRemote host to check for updates."
-                        : ("Could not communicate with TailRemote host (WinHTTP error " +
-                           std::to_string(checkRes.winHttpError) + ")."));
-    }
-    auto checkDoc = JsonDoc::parse(checkRes.body);
-    if (checkRes.status != 200 || !checkDoc.isObject()) {
-        std::string err = checkDoc.isObject() ? checkDoc.root().str("error") : "";
-        return fail(err.empty() ? "Could not check for updates." : err);
-    }
-    auto root = checkDoc.root();
-    if (!root.boolean("ok", true)) {
-        std::string err = root.str("error");
-        return fail(err.empty() ? "Could not check for updates." : err);
-    }
-    auto updateObj = root["update"];
-    std::string current = root.str("currentVersion");
-    if (current.empty()) current = updateObj.str("current");
-    const bool updateAvailable = root.boolean("updateAvailable", false);
-    std::string latest = updateObj.str("available");
-    if (!updateAvailable || latest.empty() || latest == current) {
-        if (current.empty()) {
-            std::fputs("Up to date.\n", stdout);
-        } else {
-            std::fprintf(stdout, "Up to date (%s).\n", current.c_str());
-        }
-        std::fflush(stdout);
-        return 0;
-    }
-
-    auto installRes = localApi(L"POST", L"/api/update/install", {}, 15000);
-    if (installRes.status == 0) {
-        if (isHostNotRunningError(installRes.winHttpError)) {
-            return fail("TailRemote is not running. Run `tailremote start` first.");
-        }
-        return fail(installRes.winHttpError == ERROR_WINHTTP_TIMEOUT
-                        ? "Timed out waiting for TailRemote host to start update."
-                        : ("Could not communicate with TailRemote host (WinHTTP error " +
-                           std::to_string(installRes.winHttpError) + ")."));
-    }
-    auto installDoc = JsonDoc::parse(installRes.body);
-    if (installRes.status != 200) {
-        std::string err = installDoc.isObject() ? installDoc.root().str("error") : "";
-        return fail(err.empty() ? "Could not start update." : err);
-    }
-    std::fprintf(stdout, "Updating %s -> %s...\n", current.c_str(), latest.c_str());
     std::fflush(stdout);
     return 0;
 }
@@ -446,7 +389,7 @@ bool isCliCommand(const std::vector<std::string>& args) {
     if (args.size() < 2) return false;
     const auto& cmd = args[1];
     return cmd == "start" || cmd == "stop" || cmd == "url" || cmd == "status" ||
-           cmd == "update" || cmd == "direct" || cmd == "display" || cmd == "wake" ||
+           cmd == "direct" || cmd == "display" || cmd == "wake" ||
            cmd == "help" || cmd == "--help" || cmd == "-h";
 }
 
@@ -466,7 +409,6 @@ int runCli(const std::vector<std::string>& args, bool attachConsole) {
     if (cmd == "stop") return cli::runStop();
     if (cmd == "url") return runUrl();
     if (cmd == "status") return cli::runStatus();
-    if (cmd == "update") return runUpdate();
     if (cmd == "direct") return runDirect(args);
     if (cmd == "display") return runDisplay(args);
     if (cmd == "wake") return runWake(args);

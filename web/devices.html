@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>我的设备 · TailRemote</title>
+  <link rel="icon" href="/icon.svg">
+  <link rel="stylesheet" href="/devices.css">
+  <script defer src="/devices.js"></script>
+</head>
+<body>
+  <header><div class="wrap bar"><img src="/icon.svg" alt="" width="32" height="32"><strong>TailRemote</strong>
+    <span class="network" id="network">Tailscale</span><button id="copy" hidden>复制主列表链接</button></div></header>
+  <main class="wrap">
+    <div class="bar intro"><h1>我的设备</h1><span id="summary"></span><button id="refresh">刷新</button></div>
+    <section>
+      <div class="bar tools">
+        <div id="filters" role="group" aria-label="筛选设备">
+          <button aria-pressed="true" data-filter="all">全部</button>
+          <button aria-pressed="false" data-filter="up">在线</button>
+          <button aria-pressed="false" data-filter="down">离线</button>
+        </div>
+        <input type="search" aria-label="搜索设备" placeholder="搜索设备名称" id="search">
+      </div>
+      <div id="list"></div>
+      <p id="empty">正在查找设备…</p>
+    </section>
+    <p id="notice" role="status"></p>
+    <footer><span id="hint"></span><span id="updated"></span></footer>
+  </main>
+</body>
+</html>

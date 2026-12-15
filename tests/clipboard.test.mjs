@@ -7,6 +7,38 @@ import {
   flushMicrotasks,
 } from './clipboard-harness.mjs';
 
+test('streaming paste and drop share 64 MiB parts and preserve clipboard paths', async () => {
+  const clock = createFakeClock();
+  try {
+    const h = createClipboardHarness({ streaming: true });
+    const block = 64 * 1024 * 1024;
+    const file = {
+      name: '剪贴板.bin', size: block + 123, lastModified: 1,
+      slice(start, end) { return { size: end - start }; },
+    };
+    h.setXhrHandler(({ headers, body }, complete, xhr) => {
+      const path = headers['X-Transfer-Id'] + '/' + decodeURIComponent(headers['X-Filename']);
+      xhr.response = { offset: Number(headers['X-Offset']) + body.size, path, name: file.name };
+      complete();
+    });
+    assert.equal(await h.transfer.syncClipboardBeforePaste({ kind: 'files', files: [file] }), true);
+    const first = h.xhrCalls[0].headers;
+    assert.equal(first['X-Destination'], 'clipboard');
+    assert.deepEqual(h.fetchCalls[0].body.files, [first['X-Transfer-Id'] + '/' + file.name]);
+    h.emitWindow('drop', {
+      preventDefault() {}, target: { closest: () => ({ dataset: { dest: 'desktop' } }) },
+      dataTransfer: { types: ['Files'], items: [], files: [file] },
+    });
+    await flushMicrotasks(30);
+    assert.deepEqual(h.xhrCalls.map((call) => call.body.size), [block, 123, block, 123]);
+    assert.ok(h.xhrCalls.every((call) => call.url === '/api/files/part'));
+    assert.equal(h.xhrCalls[2].headers['X-Destination'], 'desktop');
+    assert.equal(decodeURIComponent(h.xhrCalls[2].headers['X-Relative-Path']), file.name);
+  } finally {
+    clock.restore();
+  }
+});
+
 test('cross-device text, rich HTML, and image/file clipboard sync paths', async () => {
   const clock = createFakeClock();
   try {

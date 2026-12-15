@@ -364,7 +364,7 @@ void Response::set_content(std::string data, std::string type) {
     body = std::move(data);
     set_header("Content-Type", std::move(type));
 }
-bool Response::file(const std::wstring& path, std::string type) {
+bool Response::file(const std::wstring& path, std::string type, const Request* download) {
     HANDLE raw = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
                              FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
     if (raw == INVALID_HANDLE_VALUE) return false;
@@ -372,6 +372,50 @@ bool Response::file(const std::wstring& path, std::string type) {
     LARGE_INTEGER sz{};
     if (!GetFileSizeEx(raw, &sz) || sz.QuadPart < 0) return false;
     fileSize = static_cast<uint64_t>(sz.QuadPart);
+    if (download) {
+        set_header("Accept-Ranges", "bytes");
+        BY_HANDLE_FILE_INFORMATION info{};
+        std::string tag;
+        if (GetFileInformationByHandle(raw, &info)) {
+            tag = "\"" + std::to_string(info.nFileIndexHigh) + "-" + std::to_string(info.nFileIndexLow)
+                + "-" + std::to_string(info.ftLastWriteTime.dwHighDateTime) + "-"
+                + std::to_string(info.ftLastWriteTime.dwLowDateTime) + "-" + std::to_string(fileSize) + "\"";
+            set_header("ETag", tag);
+        }
+        auto range = download->get_header_value("Range");
+        const auto validator = download->get_header_value("If-Range");
+        if ((download->method == "GET" || download->path == "/api/files/read") && range.starts_with("bytes=") &&
+            range.find(',') == range.npos && (validator.empty() || validator == tag)) {
+            View spec(range);
+            spec.remove_prefix(6);
+            const bool hasDash = spec.find('-') != spec.npos;
+            const auto start = take(spec, '-');
+            uint64_t first = 0, last = fileSize ? fileSize - 1 : 0;
+            bool valid = hasDash && fileSize > 0;
+            if (start.empty()) {
+                uint64_t suffix = 0;
+                valid = valid && number(spec, suffix, 10) && suffix > 0;
+                first = fileSize - std::min(fileSize, suffix);
+            } else {
+                valid = valid && number(start, first, 10) && first < fileSize &&
+                        (spec.empty() || number(spec, last, 10)) && first <= last;
+                if (valid) last = std::min(last, fileSize - 1);
+            }
+            if (!valid) {
+                status = 416;
+                set_header("Content-Range", "bytes */" + std::to_string(fileSize));
+                fileSize = 0;
+                return true;
+            }
+            LARGE_INTEGER position{};
+            position.QuadPart = static_cast<LONGLONG>(first);
+            if (!SetFilePointerEx(raw, position, nullptr, FILE_BEGIN)) return false;
+            status = 206;
+            set_header("Content-Range", "bytes " + std::to_string(first) + "-" +
+                       std::to_string(last) + "/" + std::to_string(fileSize));
+            fileSize = last - first + 1;
+        }
+    }
     set_header("Content-Type", std::move(type));
     const std::atomic<bool>* abort = stopFlag;
     provider = [handle, size=fileSize, abort](const Sink& sink) {

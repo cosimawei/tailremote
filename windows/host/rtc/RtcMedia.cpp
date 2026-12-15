@@ -6,6 +6,7 @@
 #include <chrono>
 #include <thread>
 #include <vector>
+#include <string_view>
 
 namespace tv {
 
@@ -37,8 +38,7 @@ VideoPipeline::VideoPipeline(Display display,
         bool respawnedForDesktop = false;
 
         auto targetSizeFor = [&](const Display& d, int fps) -> PixelSize {
-            const int nativeW = std::max(2, static_cast<int>(std::max<LONG>(0, d.bounds.right - d.bounds.left)));
-            const int nativeH = std::max(2, static_cast<int>(std::max<LONG>(0, d.bounds.bottom - d.bounds.top)));
+            const auto [nativeW,nativeH] = streamSize(d.bounds.right-d.bounds.left, d.bounds.bottom-d.bounds.top, d.smoothStream);
             return fittedPixelSize(nativeW, nativeH, fps, fitPolicy.limits, fitPolicy.maxWidth, fitPolicy.maxHeight);
         };
 
@@ -49,7 +49,9 @@ VideoPipeline::VideoPipeline(Display display,
                     const bool boundsChanged =
                         d.bounds.left != currentDisplay.bounds.left || d.bounds.top != currentDisplay.bounds.top ||
                         d.bounds.right != currentDisplay.bounds.right || d.bounds.bottom != currentDisplay.bounds.bottom;
+                    const bool smooth=currentDisplay.smoothStream;
                     currentDisplay = d;
+                    currentDisplay.smoothStream=smooth;
                     if (boundsChanged && onBoundsChanged) onBoundsChanged(d.bounds);
                     return true;
                 }
@@ -414,7 +416,7 @@ VideoPipeline::VideoPipeline(Display display,
                                     break;
                                 }
                             }
-                        } else if (std::chrono::steady_clock::now() - beforeCapture < std::chrono::milliseconds(1)) {
+                        } else if (waitMs!=1 && std::chrono::steady_clock::now() - beforeCapture < std::chrono::milliseconds(1)) {
                             next = std::chrono::steady_clock::now() + std::min(frameInterval, std::chrono::microseconds(16000));
                             std::unique_lock lk(switchMutex_);
                             switchCv_.wait_until(lk, next, [&] {

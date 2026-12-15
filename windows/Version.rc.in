@@ -19,7 +19,7 @@ BEGIN
             VALUE "InternalName", "@TV_INTERNAL_NAME@"
             VALUE "LegalCopyright", "TailRemote Contributors (AGPL-3.0)"
             VALUE "OriginalFilename", "@TV_ORIGINAL_FILENAME@"
-            VALUE "ProductName", "TailRemote"
+            VALUE "ProductName", "TailRemote Custom"
             VALUE "ProductVersion", "@PROJECT_VERSION@"
         END
     END

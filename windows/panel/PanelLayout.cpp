@@ -128,7 +128,8 @@ void fitWindowHeight() {
         return;
 
     int targetOuterPx = targetClientPx + frameY;
-    int newTop = outer.top;
+    // 设备发现会改变面板高度，用户拖动后不再自动居中。
+    int newTop = userResized ? outer.top : work.top + std::max(0,(workH-targetOuterPx)/2);
     if (newTop + targetOuterPx > work.bottom)
         newTop = std::max<int>(work.top, work.bottom - targetOuterPx);
     if (std::abs(targetOuterPx - curOuterH) < 2 && newTop == outer.top)
@@ -537,22 +538,7 @@ void render(bool forceLayout) {
         KillTimer(window, 8);
     }
 
-    std::wstring footerTip;
-    if (model.updateState == "available" || model.updateState == "error") {
-        std::wstring ver = tv::i18n::toWide(model.updateAvailable.empty() && dialogs.activeUpdateInfo
-                                                ? dialogs.activeUpdateInfo->version
-                                                : model.updateAvailable);
-        footerTip = T(tv::i18n::Key::UpdateAvailableTitle);
-        if (!ver.empty()) footerTip += L" (v" + ver + L")";
-    } else if (model.updateState == "downloading") {
-        footerTip = T(tv::i18n::Key::UpdateDownloading);
-    } else if (model.updateState == "verifying") {
-        footerTip = T(tv::i18n::Key::UpdateVerifying);
-    } else if (model.updateState == "installing") {
-        footerTip = T(tv::i18n::Key::UpdateInstalling);
-    } else {
-        footerTip = T(tv::i18n::Key::UpdateCheckMenu);
-    }
+    std::wstring footerTip = L"TailRemote Custom";
     if (!c.initialized || footerTip != c.footerTooltip) {
         c.footerTooltip = footerTip;
         updateTooltipText(FooterVersion, footerTip);

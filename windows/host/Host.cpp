@@ -1,6 +1,7 @@
 #include <winsock2.h>
 #include "Host.h"
 #include "HostInternal.h"
+#include "DeviceDirectory.h"
 #include "DisplayModes.h"
 #include "Firewall.h"
 #include "Service.h"
@@ -65,6 +66,11 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
     Rtc rtc;
     Transfer transfer(options ? options->transferDirectory : std::wstring{});
     SessionMap sessions;
+    // 在会话表互斥锁内判断，防止新会话已经加入时误锁。
+    auto lockWhenIdle = [&] {
+        if (!test && rtc.disconnectLock.consume(sessions.empty()) && !LockWorkStation())
+            OutputDebugStringW(L"TailRemote: LockWorkStation failed");
+    };
     auto refresh = [&] {
         bool wasConnected = false;
         {
@@ -243,9 +249,58 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
     };
 
     registerCommonRoutes(server, false);
+    DirectoryCache directory;
+    auto mayList = [&](const Req& r) {
+        if (local(r)) return true;
+        std::lock_guard lock(mutex);
+        return directoryAccess(net,peerIP(r));
+    };
+    server.Get("/devices", [&](const Req& r, Res& res) {
+        if (!mayList(r)) return replyError(res,"Tailnet access required",403);
+        res.set_header("Content-Security-Policy","default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'");
+        res.set_header("Referrer-Policy","no-referrer");
+        if (!res.file(fs::join(web,L"devices.html"),"text/html; charset=UTF-8")) res.status=404;
+    });
+    server.Post("/api/devices", [&](const Req& r, Res& res) {
+        if (!mayList(r)) return replyError(res,"Tailnet access required",403);
+        std::unique_lock cacheLock(directory.mutex,std::try_to_lock);
+        if (!cacheLock) return replyError(res,"Refreshing",429);
+        Tailnet current;
+        { std::lock_guard lock(mutex); current=net; }
+        if (directory.authority!=current.authority || Clock::now()>=directory.expires) {
+            auto peers=current.peers;
+            std::erase_if(peers,[&](const auto& p){return !memberDns(p.dns,current.authority);});
+            directory.found=peers.empty()?std::vector<TailnetPeer>{}:availableDesktops(peers);
+            directory.authority=current.authority;
+            directory.expires=Clock::now()+std::chrono::seconds(8);
+        }
+        if (!mayList(r)) return replyError(res,"Tailnet access required",403);
+        { std::lock_guard lock(mutex); current=net; }
+        res.set_content(directoryJson(current,directory.found,peerIP(r),local(r)),"application/json;charset=UTF-8");
+    });
+    server.Post("/api/devices/wake", [&](const Req& r, Res& res) {
+        if (!mayList(r)) return replyError(res,"Tailnet access required",403);
+        auto body=parseBody(r.body);
+        auto dns=body.root().str("dns");
+        if (test || dns.empty()) return replyError(res,"Unknown device",404);
+        Tailnet current;
+        { std::lock_guard lock(mutex); current=net; }
+        auto cached=wol::findCachedPeer(dns);
+        if (!cached || cached->dns!=dns || cached->lan.empty() || !directoryTarget(current,dns,cached->id))
+            return replyError(res,"Unknown device",404);
+        std::vector<TailnetPeer> relays;
+        {
+            std::lock_guard lock(directory.mutex);
+            for (const auto& p:directory.found)
+                if (p.available && directoryTarget(current,p.dns,p.id)) relays.push_back(p);
+            directory.expires={};
+        }
+        auto result=wol::wakeInterfaces(cached->lan,{},relays,deviceName());
+        if (!result.ok) return replyError(res,"Wake failed",result.httpStatus);
+        replyEmpty(res);
+    });
     server.Get("/api/peers", [&](const Req& r, Res& res){
         if (!local(r)) return replyError(res, "Local settings required", 403);
-        if (!test) updaterMgr.checkIfStale(resolvedLanguage(), skippedUpdateVersion());
         std::vector<TailnetPeer> peers;
         bool online = false;
         {std::lock_guard lock(mutex); online = !net.authority.empty(); peers = net.peers;}
@@ -447,11 +502,14 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
                 std::lock_guard lock(mutex);
                 hasSessions = !sessions.empty();
             }
+            {
+                std::lock_guard lock(mutex);
+                lockWhenIdle();
+            }
             if (hasSessions != powerActive) {
                 powerActive = hasSessions;
                 if (powerActive) {
                     transfer.syncSequence();
-                    if (!test) updaterMgr.checkIfStale(resolvedLanguage(), skippedUpdateVersion());
                 }
                 SetThreadExecutionState(powerActive
                     ? (ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED)
@@ -477,8 +535,20 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
                 rtc.ensureHevcSupported();
                 if (SUCCEEDED(hrCom)) CoUninitialize();
             }
-            if (!test && (ticks == 50 || ticks % 108000 == 0)) {
-                updaterMgr.checkAsync(resolvedLanguage(), skippedUpdateVersion());
+            if (hasSessions && !test) {
+                // 与原剪贴板同步共用被控端线程。取出会话后释放全局锁再访问 Windows。
+                std::vector<std::shared_ptr<Session>> copies;
+                {
+                    std::lock_guard lock(mutex);
+                    const auto now=GetTickCount64();
+                    for (const auto& [key, active] : sessions) {
+                        if (active.direct || active.copyChannel.empty()) continue;
+                        auto& intent=active.session->copyIntent;
+                        const auto seen=intent.heartbeat.load();
+                        if (intent.pending(now) && seen && now-seen<6000) copies.push_back(active.session);
+                    }
+                }
+                for (const auto& session:copies) transfer.prepareCopy(session->copyIntent);
             }
             if (hasSessions && ticks % 2 == 0) {
                 if (auto event = transfer.pollClipboard()) {
@@ -509,6 +579,7 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
     maintenance.join();
     joinProgDisc();
     sessions.clear();
+    lockWhenIdle();
     if (physicalModes) restoreModes();
     return true;
 }

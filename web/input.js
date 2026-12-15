@@ -537,6 +537,18 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
       return frame ? frame.top + state.pos.y * frame.height : null;
     },
     keyTap,
+    // 快捷键作为一个操作排队，只松开这次实际按下的键。
+    sendShortcut(codes) {
+      enqueue(() => {
+        const pressed = [];
+        for (const code of codes) {
+          if (wireHeld.has(code)) continue;
+          if (!emitKey('down', code, 0)) break;
+          pressed.push(code);
+        }
+        for (const code of pressed.reverse()) emitKey('up', code, 0);
+      });
+    },
     keyCombo(modCode, keyCode) {
       const bit = modifierBits[modCode] || 0;
       const consumed = consumeLatched();

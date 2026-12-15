@@ -98,7 +98,19 @@ async function collectDroppedItems(entries, fallbackFiles) {
   return { items, topLevelNames };
 }
 
-export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostName }) {
+export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostName, canResume = () => false, streaming = () => false }) {
+  const picker = $('uploadPicker');
+  const uploadButton = $('uploadButton');
+  if (picker && uploadButton) {
+    uploadButton.onclick = () => picker.click();
+    picker.onchange = async () => {
+      const files = Array.from(picker.files);
+      picker.value = '';
+      if (!files.length) return;
+      const { items, topLevelNames } = await collectDroppedItems([], files);
+      enqueueDropJob(items, topLevelNames, 'downloads');
+    };
+  }
   let toastTimer = null;
   let toastHideTimer = null;
   let stageInteractionSeq = 0;
@@ -151,9 +163,9 @@ export function installTransfer({ stage, zoom, getCurrent, getDisplay, getHostNa
 
   $('transferToastDismiss').onclick = () => hideTransferToast();
 
-  const clipboard = installClipboard({ getCurrent, getHostName, showTransferToast, hideTransferToast });
+  const clipboard = installClipboard({ getCurrent, getHostName, showTransferToast, hideTransferToast, streaming });
   const enqueueDropJob = createTransferQueue(showTransferToast, (files, autoPaste) =>
-    clipboard.commitDroppedFiles(files, autoPaste, stageInteractionSeq));
+    clipboard.commitDroppedFiles(files, autoPaste, stageInteractionSeq), canResume, streaming);
 
   // Non-blocking compact bottom drop dock + dynamic cursor-following target badge
   const dropDock = $('dropDock');

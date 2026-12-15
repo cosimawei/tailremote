@@ -1,13 +1,14 @@
 [CmdletBinding()]
 param(
     [ValidateSet('x64')][string]$Architecture='x64',
-    [string]$Version='2.0.0',
+    [string]$Version='2.1.2',
     [string]$Cache=(Join-Path $env:LOCALAPPDATA 'TailRemoteBuild'),
     [switch]$Tests,
     [switch]$UnitTests,
     [switch]$HttpTests
 )
 $ErrorActionPreference='Stop'
+if (!$env:CMAKE_GENERATOR) { $env:CMAKE_GENERATOR='Visual Studio 17 2022' }
 $root=Split-Path $PSScriptRoot -Parent
 New-Item -ItemType Directory -Force $Cache | Out-Null
 $Cache=(Resolve-Path $Cache).Path

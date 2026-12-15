@@ -45,8 +45,8 @@ Session::Session(Rtc& rtc, Display display, int fps, int maxBitrate, bool showCu
       fps_(fps), maxBitrate_(maxBitrate), maxBitrateAtomic_(maxBitrate),
       lastTargetBitrate_(std::min(4000000, std::max(300000, maxBitrate))),
       displayId_(display_.id) {
-    double width = display_.bounds.right - display_.bounds.left;
-    double height = display_.bounds.bottom - display_.bounds.top;
+    const auto size=streamSize(display_.bounds.right-display_.bounds.left,display_.bounds.bottom-display_.bounds.top,display_.smoothStream);
+    const double width=size.width,height=size.height;
     stats->captureFps.store(fps, std::memory_order_relaxed);
     stats->showCursor.store(showCursor, std::memory_order_relaxed);
     stats->maxBitrate = maxBitrate;
@@ -98,6 +98,7 @@ Session::~Session() {
 
 void Session::onConnectedCb(void* ud) {
     auto* self = static_cast<Session*>(ud);
+    self->rtc_.disconnectLock.connected();
     self->connected_.store(true, std::memory_order_release);
     self->connectedAtMs_.store(GetTickCount64(), std::memory_order_release);
     self->stats->forceKeyFrame.store(true, std::memory_order_release);
@@ -140,6 +141,8 @@ void Session::onDataChannelMessageCb(void* ud, const uint8_t* data, size_t len) 
     self->peerEventCount_.fetch_add(1, std::memory_order_relaxed);
     if (data[0] != '{') {
         if (data[0] >= 0x01 && data[0] <= 0x06) {
+            if (FileCopyIntent::copyKey(data,len))
+                self->copyIntent.begin(GetClipboardSequenceNumber(),GetTickCount64());
             self->input_.receiveBinary(data, len);
             return;
         }
@@ -302,8 +305,7 @@ bool Session::answer(const std::string& offer, const std::string& ip, bool audio
             ? resolveHevcLimits(st.negotiated_fmtp, hevcLevel)
             : resolveH264Limits(st.negotiated_profile_level_id);
         fitPolicy_ = CaptureFitPolicy{limits, maxWidth, maxHeight};
-        const int nativeW = std::max(2, static_cast<int>(std::max<LONG>(0, display_.bounds.right - display_.bounds.left)));
-        const int nativeH = std::max(2, static_cast<int>(std::max<LONG>(0, display_.bounds.bottom - display_.bounds.top)));
+        const auto [nativeW,nativeH] = streamSize(display_.bounds.right-display_.bounds.left, display_.bounds.bottom-display_.bounds.top, display_.smoothStream);
         const PixelSize fitted = fittedPixelSize(nativeW, nativeH, fps_, fitPolicy_.limits,
                                                  fitPolicy_.maxWidth, fitPolicy_.maxHeight);
         startBitrate_ = std::clamp(int(double(fitted.width) * double(fitted.height) * fps_ * 0.06), 1500000, 16000000);
@@ -388,8 +390,7 @@ bool Session::switchDisplay(Display display, std::optional<int> fps, std::option
 
     const int nextFps = fps.value_or(fps_);
     const int nextCap = cap.value_or(maxBitrate_);
-    const int nativeW = std::max(2, static_cast<int>(std::max<LONG>(0, display.bounds.right - display.bounds.left)));
-    const int nativeH = std::max(2, static_cast<int>(std::max<LONG>(0, display.bounds.bottom - display.bounds.top)));
+    const auto [nativeW,nativeH] = streamSize(display.bounds.right-display.bounds.left, display.bounds.bottom-display.bounds.top, display.smoothStream);
     const PixelSize fitted = fittedPixelSize(nativeW, nativeH, nextFps, fitPolicy_.limits,
                                              fitPolicy_.maxWidth, fitPolicy_.maxHeight);
     startBitrate_ = std::clamp(int(double(fitted.width) * double(fitted.height) * nextFps * 0.06), 1500000, 16000000);

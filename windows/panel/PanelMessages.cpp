@@ -4,6 +4,7 @@
 namespace panel_ui {
 
 LRESULT handlePanelTimer(HWND w, UINT_PTR timer) {
+    if (timer == 901) positionPendingViewers();
     if (timer == 1)
         refresh();
     if (timer == 3)
@@ -119,15 +120,7 @@ LRESULT handlePanelTimer(HWND w, UINT_PTR timer) {
         if (startupShowVddGuide) {
             startupShowVddGuide = false;
             openVddDialog();
-        } else {
-            bool manual = startupManualCheck;
-            startupManualCheck = false;
-            startupSilentCheck = false;
-            startUpdateCheck(manual);
         }
-    }
-    if (timer == 6) {
-        startUpdateCheck(false);
     }
     return 0;
 }

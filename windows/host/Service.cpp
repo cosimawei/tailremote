@@ -449,15 +449,37 @@ int installService() {
     if (!scm) return 1;
     std::wstring binPath = L"\"" + fs::join(executableDirectory(), L"TailRemote.exe") + L"\" --service";
     ScHandle svc{OpenServiceW(scm, kServiceName, SERVICE_ALL_ACCESS)};
+    if (svc) {
+        // 仅修复已停止且注册项明确缺失的残留服务。权限不足时不删除。
+        SERVICE_STATUS_PROCESS state{};
+        HKEY key = nullptr;
+        if (queryServiceStatus(svc, state) && state.dwCurrentState == SERVICE_STOPPED) {
+            const auto result = RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+                L"SYSTEM\\CurrentControlSet\\Services\\TailRemote", 0, KEY_READ, &key);
+            if (result == ERROR_SUCCESS) RegCloseKey(key);
+            if (result == ERROR_FILE_NOT_FOUND) {
+                if (!DeleteService(svc) && GetLastError() != ERROR_SERVICE_MARKED_FOR_DELETE) return 6;
+                CloseServiceHandle(svc.h);
+                svc.h = nullptr;
+            }
+        }
+    } else if (GetLastError() != ERROR_SERVICE_DOES_NOT_EXIST) {
+        return 2;
+    }
     if (!svc) {
-        svc.h = CreateServiceW(
+        for (int attempt = 0; attempt < 30; ++attempt) {
+            svc.h = CreateServiceW(
             scm, kServiceName, kServiceDisplay, SERVICE_ALL_ACCESS,
             SERVICE_WIN32_OWN_PROCESS, SERVICE_AUTO_START, SERVICE_ERROR_NORMAL,
             binPath.c_str(), nullptr, nullptr, kServiceDeps, nullptr, nullptr);
-        if (!svc) return 2;
+            if (svc) break;
+            if (GetLastError() != ERROR_SERVICE_MARKED_FOR_DELETE) return 2;
+            Sleep(100);
+        }
+        if (!svc) return 7;
     } else {
-        ChangeServiceConfigW(svc, SERVICE_WIN32_OWN_PROCESS, SERVICE_AUTO_START, SERVICE_ERROR_NORMAL,
-                             binPath.c_str(), nullptr, nullptr, kServiceDeps, nullptr, nullptr, kServiceDisplay);
+        if (!ChangeServiceConfigW(svc, SERVICE_WIN32_OWN_PROCESS, SERVICE_AUTO_START, SERVICE_ERROR_NORMAL,
+                             binPath.c_str(), nullptr, nullptr, kServiceDeps, nullptr, nullptr, kServiceDisplay)) return 8;
     }
     SERVICE_DESCRIPTIONW desc{const_cast<LPWSTR>(kServiceDesc)};
     ChangeServiceConfig2W(svc, SERVICE_CONFIG_DESCRIPTION, &desc);

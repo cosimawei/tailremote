@@ -531,6 +531,7 @@ bool performInstall(const std::wstring &targetDirStr, bool installService, bool 
         DWORD svcCode = 1;
         if (!runHidden(hostExe, L"\"" + hostExe + L"\" --install-service", 20000, &svcCode) ||
             svcCode != 0) {
+            serviceInstallError = serviceErrorBase + (svcCode <= 8 ? svcCode : 9);
             errOut = L"Could not install or start the Remote Unlock service (code " + std::to_wstring(svcCode) + L").";
             return false;
         }
@@ -571,7 +572,7 @@ bool performUninstall(std::wstring &errOut) {
         } else {
             // Fallback for legacy installs predating install-manifest.txt
             relFiles = {
-                L"TailRemote.exe", L"tailremote.com", L"LICENSE", L"THIRD_PARTY_LICENSES.md",
+                L"TailRemote.exe", L"tailremote.com", L"TailRemote.Files.exe", L"LICENSE", L"THIRD_PARTY_LICENSES.md",
                 L"Uninstall.exe", L"install-manifest.txt",
             };
             auto webDir = fs::join(targetDir, L"Web");

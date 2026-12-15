@@ -342,7 +342,7 @@ export function installMobileUI({
       input.openSoftKeyboard();
     }
   };
-  $('keyboardButton').onclick = toggleSoftKeyboard;
+  if (touchViewer) $('keyboardButton').onclick = toggleSoftKeyboard;
   if (dockKeyboard) {
     dockKeyboard.onclick = (e) => {
       e.stopPropagation();

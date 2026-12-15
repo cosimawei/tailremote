@@ -1,3 +1,4 @@
+import { cancelParts, uploadParts } from './upload-parts.js';
 import { api } from './api.js';
 import { localizeError, t } from './i18n.js';
 
@@ -73,24 +74,28 @@ function sendUploadXhr({ file, isDir = false, name = '', relPath, destination, d
   });
 }
 
-export async function uploadPastedFiles(files) {
+export async function uploadPastedFiles(files, streaming = () => false) {
   const transferId = makeTransferId();
-  const uploadedPaths = [];
-  for (const file of files) {
-    const res = await sendUploadXhr({
-      file,
-      relPath: '',
-      destination: 'clipboard',
-      transferId,
-    });
-    uploadedPaths.push(res?.path || `${transferId}/${res?.name || file.name}`);
-  }
+    const uploadedPaths = new Array(files.length);
+    const stream = streaming();
+    const concurrency = stream ? MAX_CONCURRENT_UPLOADS : 1;
+    async function send(file, index) {
+      const options = { file, relPath: '', destination: 'clipboard', transferId };
+      const res = stream
+        ? await uploadParts({ uploadedBytes: 0 }, { ...options, directory: '' })
+        : await sendUploadXhr(options);
+      uploadedPaths[index] = res?.path || `${transferId}/${res?.name || file.name}`;
+    }
+    for (let index = 0; index < files.length; index += concurrency) {
+      const batch = files.slice(index, index + concurrency);
+      await Promise.all(batch.map((file, i) => send(file, index + i)));
+    }
   if (uploadedPaths.length > 0) {
     await api('/api/clipboard', 'POST', { files: uploadedPaths });
   }
 }
 
-export function createTransferQueue(showTransferToast, commitDroppedFiles) {
+export function createTransferQueue(showTransferToast, commitDroppedFiles, canResume = () => false, streaming = () => false) {
   const jobs = [];
   let nextJobId = 0;
   let activeUploads = 0;
@@ -178,6 +183,9 @@ export function createTransferQueue(showTransferToast, commitDroppedFiles) {
 
   function cancelJob(job) {
     if (job.status === 'committing') return;
+    for (const item of job.items) {
+      if (item.uploadId && item.status !== 'done') cancelParts(item);
+    }
     if (job.status !== 'queued' && job.status !== 'running') {
       removeJob(job);
       return;
@@ -217,7 +225,7 @@ export function createTransferQueue(showTransferToast, commitDroppedFiles) {
     const activeCount = visible.filter((j) => j.status === 'running' || j.status === 'committing').length;
     queueTitleEl.textContent = activeCount > 0
       ? t('transfer.queueTitle', { active: activeCount })
-      : t('transfer.queueDone');
+      : t(visible.some((job) => job.status === 'error') ? 'transfer.interrupted' : 'transfer.queueDone');
 
     const frag = document.createDocumentFragment();
     for (const job of visible) {
@@ -248,7 +256,30 @@ export function createTransferQueue(showTransferToast, commitDroppedFiles) {
         btn.onclick = () => cancelJob(job);
       }
 
-      top.append(badge, title, btn);
+      top.append(badge, title);
+      if (job.status === 'error' && job.items.some((item) => item.uploadId && item.status === 'error')) {
+        const resume = document.createElement('button');
+        resume.type = 'button';
+        resume.className = 'tqResume';
+        resume.textContent = t('transfer.resume');
+        resume.onclick = () => {
+          if (job.status !== 'error') return;
+          for (const item of job.items) {
+            if (item.status === 'error' && item.uploadId) {
+              item.status = 'pending';
+              job.failedFiles--;
+            }
+          }
+          job.status = 'running';
+          job.errorMessage = '';
+          job.lastSampleAt = performance.now();
+          job.lastSampleBytes = job.uploadedBytes;
+          scheduleRenderQueue();
+          pumpScheduler();
+        };
+        top.append(resume);
+      }
+      top.append(btn);
 
       const pct = job.totalBytes > 0
         ? Math.min(100, Math.round((job.uploadedBytes / job.totalBytes) * 100))
@@ -298,7 +329,7 @@ export function createTransferQueue(showTransferToast, commitDroppedFiles) {
 
   function updateJobProgress(job) {
     let uploaded = 0;
-    for (const item of job.items) uploaded += item.uploadedBytes;
+    for (const item of job.items) uploaded += item.wireBytes ?? item.uploadedBytes;
     job.uploadedBytes = Math.min(job.totalBytes, uploaded);
 
     const now = performance.now();
@@ -385,8 +416,18 @@ export function createTransferQueue(showTransferToast, commitDroppedFiles) {
       activeUploads++;
 
       let xhrRef = null;
-      sendUploadXhr({
+      const useStream = streaming() && !item.isDir;
+      const useParts = item.uploadId || useStream || (canResume() && job.destination === 'downloads' &&
+        !item.isTopDir && !item.isDir && item.size > 512 * 1024);
+      const send = useParts ? (options) => uploadParts(item, options) : sendUploadXhr;
+      send({
         file: item.file,
+        directory: useStream ? '' : undefined,
+        onWireProgress: (loaded) => {
+          if (job.status !== 'running') return;
+          item.wireBytes = loaded;
+          updateJobProgress(job);
+        },
         isDir: Boolean(item.isDir),
         name: item.name,
         relPath: item.relPath,
@@ -406,6 +447,7 @@ export function createTransferQueue(showTransferToast, commitDroppedFiles) {
         .then((res) => {
           if (job.status !== 'running') return;
           item.status = 'done';
+          item.wireBytes = undefined;
           item.uploadedBytes = item.size;
           job.completedFiles++;
           if (job.destination === 'clipboard') {
@@ -420,6 +462,7 @@ export function createTransferQueue(showTransferToast, commitDroppedFiles) {
         })
         .catch((err) => {
           if (err?.aborted || job.status !== 'running') return;
+          item.wireBytes = undefined;
           item.status = 'error';
           job.failedFiles++;
           if (!job.errorMessage) job.errorMessage = err.message;

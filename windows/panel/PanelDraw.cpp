@@ -209,12 +209,19 @@ static void drawControl(int id) {
         float btnH = pxf(28.0f);
         float btnX = float(bw) - pxf(15.0f) - btnW, btnY = (float(bh) - btnH) * 0.5f;
         float textRight = hasAction ? btnX : (float(bw) - pxf(15.0f));
+        const auto files = peerFilesRect(index);
+        if (files.right) {
+            textRight = float(files.left - r.left);
+            fillRoundRect(textRight, btnY, pxf(54), btnH, pxf(8), tint, line);
+            drawText(model.language.starts_with("zh") ? L"文件" : L"Files", fmtSemiBold.Get(),
+                     textRight, btnY, pxf(54), btnH, ink, DWRITE_TEXT_ALIGNMENT_CENTER);
+        }
 
         float iconSize = pxf(34.0f);
         float iconY = (float(bh) - iconSize) * 0.5f;
         drawLaptopTile(pxf(14.0f), iconY, iconSize, iconSize, pxf(9.0f), isOffline, peer.deviceType == "desktop");
         float nameW = std::max(pxf(60.0f), textRight - pxf(72.0f));
-        drawText(peer.name, fmtPeer.Get(), pxf(60.0f), pxf(8.0f), nameW, pxf(22.0f), ink);
+        drawText(peer.displayName(), fmtPeer.Get(), pxf(60.0f), pxf(8.0f), nameW, pxf(22.0f), ink);
         if (isCopied) {
             drawText(T(tv::i18n::Key::BtnCopied), fmtSmall.Get(),
                      pxf(60.0f), pxf(29.0f), std::max(pxf(50.0f), textRight - pxf(72.0f)), pxf(18.0f), good);
@@ -268,7 +275,7 @@ static void drawControl(int id) {
             if (isRelayed) {
                 const float iconR = pxf(5.5f);
                 const float iconGap = pxf(4.5f);
-                const float maxSubW = std::max(pxf(40.0f), btnX - subX - iconGap - iconR * 2.0f - pxf(10.0f));
+                const float maxSubW = std::max(pxf(40.0f), textRight - subX - iconGap - iconR * 2.0f - pxf(10.0f));
                 const float textW = std::min(measureTextWidth(sub, fmtSmall.Get()), maxSubW);
                 drawText(sub, fmtSmall.Get(), subX, pxf(29.0f), maxSubW, pxf(18.0f), warnOrange);
                 const float cx = subX + textW + iconGap + iconR;
@@ -298,7 +305,7 @@ static void drawControl(int id) {
                 rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy + pxf(2.55f)), pxf(0.68f), pxf(0.68f)), qBr.Get());
             } else {
                 drawText(sub, fmtSmall.Get(), subX, pxf(29.0f),
-                         std::max(pxf(50.0f), btnX - subX - pxf(12.0f)), pxf(18.0f), isViewing ? good : muted);
+                         std::max(pxf(50.0f), textRight - subX - pxf(12.0f)), pxf(18.0f), isViewing ? good : muted);
             }
         }
 

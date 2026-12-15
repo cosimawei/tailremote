@@ -6,6 +6,21 @@
 #include <vector>
 
 namespace tv {
+// 只改变视频帧，不改变桌面边界、鼠标坐标或系统分辨率。
+struct StreamSize { int width, height; };
+inline StreamSize streamSize(int w,int h,bool smooth) {
+    w=w<2?2:w&~1;
+    h=h<2?2:h&~1;
+    const int edge=w>h?w:h;
+    if (!smooth || edge<=1600) return {w,h};
+    auto fit=[edge](int n) {
+        const auto half=(int64_t(n)*800+edge/2)/edge;
+        return half<1 ? 2 : int(half*2);
+    };
+    return {fit(w),fit(h)};
+}
+
+
 
 enum class DuplicationErrorKind {
     Transient,

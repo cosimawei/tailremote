@@ -10,6 +10,7 @@ std::vector<Control> controls(FirstPeer);
 int hovered = 0, pressedControl = 0, focused = 0;
 int pressedPeerRelay = -1;
 int pressedPeerName = -1;
+static std::wstring pressedFileUrl;
 static int hoveredPeerName = -1;
 std::wstring copiedPeerDns;
 bool keyboardFocus = false;
@@ -145,7 +146,6 @@ static LRESULT onCreate(HWND w) {
     SetTimer(w, 1, 2000, nullptr);
     SetTimer(w, 3, 8000, nullptr);
     SetTimer(w, 5, (startupManualCheck || startupSilentCheck || startupShowVddGuide) ? 600 : 5000, nullptr);
-    SetTimer(w, 6, 24u * 60u * 60u * 1000u, nullptr);
     refresh();
     beginDiscovery();
     return 0;
@@ -153,6 +153,16 @@ static LRESULT onCreate(HWND w) {
 
 static LRESULT onLeftButtonDown(HWND w, LPARAM b) {
     POINT pt{GET_X_LPARAM(b), GET_Y_LPARAM(b)};
+        const int row = hitControl(pt);
+        if (row >= FirstPeer && controls[row].enabled) {
+            const size_t index = row - FirstPeer;
+            const auto files = peerFilesRect(index);
+            if (PtInRect(&files, pt)) {
+                pressedFileUrl = peers[index].url;
+                SetCapture(w);
+                return 0;
+            }
+        }
     if (int relayIdx = hitPeerRelay(pt); relayIdx >= 0) {
         SetFocus(w);
         pressedPeerRelay = relayIdx;
@@ -186,6 +196,19 @@ static LRESULT onLeftButtonDown(HWND w, LPARAM b) {
 
 static LRESULT onLeftButtonUp(HWND w, LPARAM b) {
     POINT pt{GET_X_LPARAM(b), GET_Y_LPARAM(b)};
+        if (!pressedFileUrl.empty()) {
+            const auto url = pressedFileUrl;
+            pressedFileUrl.clear();
+            if (GetCapture() == w) ReleaseCapture();
+            const int row = hitControl(pt);
+            if (row >= FirstPeer) {
+                const size_t index = row - FirstPeer;
+                const auto files = peerFilesRect(index);
+                if (PtInRect(&files, pt) && url == peers[index].url)
+                    openFiles(url);
+            }
+            return 0;
+        }
     int relayIdx = pressedPeerRelay;
     pressedPeerRelay = -1;
     int nameIdx = pressedPeerName;
@@ -279,6 +302,7 @@ LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM a, LPARAM b) {
     case WM_LBUTTONUP:
         return onLeftButtonUp(w, b);
     case WM_CAPTURECHANGED:
+        pressedFileUrl.clear();
         pressedControl = 0;
         pressedPeerRelay = -1;
         pressedPeerName = -1;
@@ -439,11 +463,7 @@ using namespace panel_ui;
 
 namespace tv {
 int runPanel(HINSTANCE instance, std::wstring_view argStr, int show) {
-    if (argStr.find(L"--check-updates-silent") != std::wstring_view::npos)
-        startupSilentCheck = true;
-    else if (argStr.find(L"--check-updates") != std::wstring_view::npos)
-        startupManualCheck = true;
-    else if (argStr.find(L"--show-vdd-guide") != std::wstring_view::npos)
+    if (argStr.find(L"--show-vdd-guide") != std::wstring_view::npos)
         startupShowVddGuide = true;
 
     std::wstring mutexName = panel::isIsolated()
@@ -490,10 +510,15 @@ int runPanel(HINSTANCE instance, std::wstring_view argStr, int show) {
     int initH = px(kMinH) + frameY;
     RECT work{};
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+    POINT cursor{};
+    MONITORINFO initial{sizeof initial};
+    if (GetCursorPos(&cursor) && GetMonitorInfoW(MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST), &initial))
+        work = initial.rcWork;
     auto w = CreateWindowExW(
         0, mainClass, L"TailRemote",
         WS_OVERLAPPEDWINDOW & ~WS_MAXIMIZEBOX,
-        CW_USEDEFAULT, CW_USEDEFAULT, std::min<int>(initW, work.right - work.left),
+        work.left + std::max<int>(0, (work.right - work.left - initW) / 2),
+        work.top + std::max<int>(0, (work.bottom - work.top - initH) / 2), std::min<int>(initW, work.right - work.left),
         std::min<int>(initH, work.bottom - work.top), nullptr, nullptr, instance, nullptr);
     if (!w) {
         CoUninitialize();
@@ -517,6 +542,12 @@ int runPanel(HINSTANCE instance, std::wstring_view argStr, int show) {
     }
     fitWindowHeight();
     layout();
+    RECT bounds{};
+    if (GetWindowRect(w,&bounds)) {
+        const int x = work.left + std::max<int>(0,(work.right-work.left-(bounds.right-bounds.left))/2);
+        const int y = work.top + std::max<int>(0,(work.bottom-work.top-(bounds.bottom-bounds.top))/2);
+        SetWindowPos(w,nullptr,x,y,0,0,SWP_NOACTIVATE|SWP_NOZORDER|SWP_NOSIZE);
+    }
     ShowWindow(w, show);
     UpdateWindow(w);
     MSG msg{};

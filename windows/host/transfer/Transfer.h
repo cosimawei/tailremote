@@ -9,6 +9,7 @@
 #include <vector>
 
 namespace tv {
+namespace http { struct Request; struct Response; }
 class Transfer {
 public:
     static constexpr size_t kMaxClipboardTextBytes = 2 * 1024 * 1024;
@@ -48,9 +49,16 @@ public:
                                int* httpStatus = nullptr,
                                const std::string& rawDestinationPath = {}) const;
     std::optional<DownloadEntry> lookupDownload(const std::string& token) const;
+    bool createSelectedFile(const std::string& directory, const std::string& filename,
+                            UploadFile& out, std::string& error, int& status) const;
+    void fileManager(const http::Request& request, http::Response& response) const;
     std::optional<std::string> pollClipboard();
+    std::optional<std::string> copiedFiles(DWORD sequence) const;
+    void prepareCopy(class FileCopyIntent& intent) const;
+    static int readUserClipboard(const wchar_t* argument);
 
 private:
+    bool selectedDirectory(const std::string& path, std::wstring& directory) const;
     struct ProbedFolderEntry {
         std::wstring key;
         uint64_t expiresAtMs = 0;

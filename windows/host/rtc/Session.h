@@ -1,5 +1,7 @@
 #pragma once
-#include "media/CapturePolicy.h"
+#include "CapturePolicy.h"
+#include "DisconnectLock.h"
+#include "FileCopyIntent.h"
 #include "Input.h"
 #include "Loopback.h"
 #include "RtcMedia.h"
@@ -14,6 +16,7 @@
 
 namespace tv {
 struct Rtc {
+    DisconnectLock disconnectLock;
     Rtc();
     ~Rtc();
     Rtc(const Rtc&) = delete;
@@ -58,6 +61,7 @@ public:
                 const std::string& codec = "", const std::string& preferredCodec = "",
                 bool direct = false, int hevcLevel = 0, int maxWidth = 0, int maxHeight = 0);
     std::shared_ptr<StreamStats> stats = std::make_shared<StreamStats>();
+    FileCopyIntent copyIntent;
     SessionDiag diagnostics() const;
     bool expired() const;
     void displayChanged();

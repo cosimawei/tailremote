@@ -186,15 +186,17 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, const bool& test,
     srv.Get("/api/device", [&, ownerOf, isDirect, writeLanList](const Req& r, Res& res){
         const std::string caller = ownerOf(r);
         bool viewing = false;
+        std::string displayName = deviceName();
         if (!caller.empty()) {
             std::lock_guard lock(mutex);
+            if (!isDirect && !net.authority.empty()) displayName = net.authority.substr(0, net.authority.find_first_of(".:"));
             for (const auto& [sid, active] : sessions) {
                 if (active.owner == caller) { viewing = true; break; }
             }
         }
         auto doc = MutJsonDoc::object();
         doc.root().set("service", "tailremote")
-                  .set("name", deviceName())
+                  .set("name", displayName)
                   .set("deviceType", deviceType())
                   .set("viewing", viewing);
         if (!isDirect) {
@@ -208,8 +210,14 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, const bool& test,
         const bool hostLocal = !isDirect && local(r);
         auto outputs = available();
         std::lock_guard lock(mutex);
-        payload.set("name", deviceName())
+        const auto name = !isDirect && !hostLocal && !net.authority.empty()
+            ? net.authority.substr(0, net.authority.find_first_of(".:")) : deviceName();
+        payload.set("name", name)
                .set("platform", "windows")
+               .set("resumableUploads", true)
+               .set("fileManager", true)
+               .set("ultraSaver", true)
+               .set("smoothStream", true)
                .set("deviceType", deviceType())
                .set("url", net.authority.empty() ? std::string() : "https://" + net.authority)
                .set("screenRecording", !outputs.empty())
@@ -255,6 +263,13 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, const bool& test,
                 .set("height", d.height)
                 .set("fps", d.fps)
                 .set("framesEncoded", d.framesEncoded);
+            if (hostLocal && !active.direct) {
+                const auto& copy = active.session->copyIntent;
+                const auto seen = copy.heartbeat.load();
+                item.set("fileReceiver", active.copyChannel.empty() ? "browser" :
+                    (seen && GetTickCount64()-seen < 6000) ? "paired" : "offline");
+                item.set("fileCopyStage", copy.stage.load());
+            }
             if (!d.encoder.empty()) item.set("encoder", d.encoder);
             if (!d.capture.empty()) item.set("capture", d.capture);
             if (!d.colorConvert.empty()) item.set("colorConvert", d.colorConvert);
@@ -400,44 +415,6 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, const bool& test,
         auto out = MutJsonDoc::object();
         out.root().set("ok", true).set("mac", *mac).set("via", deviceName()).set("relayed", false);
         reply(res, out);
-    });
-    srv.Post("/api/update/check", [&, isDirect](const Req& r, Res& res) {
-        if (isDirect || !local(r)) return replyError(res, "Local access required.", 403);
-        bool manual = true;
-        if (!r.body.empty()) {
-            auto bodyDoc = JsonDoc::parse(r.body);
-            if (bodyDoc.root().isObject()) manual = bodyDoc.root().boolean("manual", true);
-        }
-        auto check = updaterMgr.checkNow(resolvedLanguage(), manual, skippedUpdateVersion());
-        auto doc = MutJsonDoc::object();
-        doc.root().set("ok", check.ok)
-                  .set("updateAvailable", check.updateAvailable)
-                  .set("currentVersion", check.currentVersion)
-                  .set("error", check.error);
-        writeUpdateStatus(doc.root().addObj("update"), updaterMgr.snapshot());
-        reply(res, doc);
-    });
-    srv.Post("/api/update/install", [&, isDirect](const Req& r, Res& res) {
-        const bool hostLocal = !isDirect && local(r);
-        bool relaunchPanel = false;
-        unsigned long panelPid = 0;
-        std::string manualLang;
-        if (hostLocal && !r.body.empty()) {
-            auto bodyDoc = JsonDoc::parse(r.body);
-            auto body = bodyDoc.root();
-            if (body.isObject()) {
-                relaunchPanel = body.boolean("relaunchPanel", false);
-                int64_t pidVal = body.i64("panelPid", 0);
-                if (pidVal > 0) panelPid = static_cast<unsigned long>(pidVal);
-                if (body.boolean("manual", false)) manualLang = resolvedLanguage();
-            }
-        }
-        if (!updaterMgr.installAvailable(relaunchPanel, panelPid, manualLang)) {
-            return replyError(res, "No update available.", 409);
-        }
-        auto doc = MutJsonDoc::object();
-        writeUpdateStatus(doc.root().addObj("update"), updaterMgr.snapshot());
-        reply(res, doc);
     });
     auto displayModeRoute = [&, ownerOf](const Req& r, Res& res) {
         if (!physicalModes) return replyError(res, "Physical display modes unavailable", 404);
@@ -656,6 +633,9 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, const bool& test,
         if (!res.file(fs::join(web, L"index.html"), "text/html; charset=utf-8")) res.status = 404;
     };
     srv.Get("/", serveIndexHtml);
+    srv.Get("/files", [web](const Req&, Res& res) {
+        if (!res.file(fs::join(web, L"files.html"), "text/html; charset=UTF-8")) res.status = 404;
+    });
     srv.Get("/index.html", serveIndexHtml);
     srv.Get("/display/{id}", serveIndexHtml);
     srv.mount(web);

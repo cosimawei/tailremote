@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="same-origin">
+  <title>文件传输 · TailRemote</title>
+  <link rel="icon" href="/icon.svg">
+  <link rel="stylesheet" href="/files.css">
+  <script type="module" src="/files.js"></script>
+</head>
+<body>
+  <main>
+    <header><img src="/icon.svg" width="32" height="32" alt=""><h1>文件传输</h1>
+      <span id="status" role="status">正在连接…</span>
+    </header>
+    <div class="panes">
+      <section id="local" aria-label="主控机"></section>
+      <section id="remote" aria-label="被控机"></section>
+    </div>
+    <section class="queue">
+      <div class="heading">
+        <h2>传输队列</h2><span id="summary"></span>
+        <button id="pauseAll">全部暂停</button><button id="resumeAll">全部继续</button>
+        <button id="clear">清除已完成</button>
+      </div>
+      <div class="scroll">
+        <table><thead><tr><th>文件名</th><th>进度 / 速度</th><th>大小</th><th>发送位置</th><th>接收位置</th><th>操作</th></tr></thead>
+        <tbody id="tasks"></tbody></table>
+        <p class="empty" id="noTasks">暂无传输任务</p>
+      </div>
+    </section>
+    <p id="notice" role="alert"></p>
+  </main>
+  <template id="pane">
+    <div class="heading"><span class="badge"></span><h2></h2><button class="send" disabled></button></div>
+    <div class="pathbar">
+      <button class="up" title="上一级" aria-label="上一级">↑</button>
+      <button class="refresh" title="刷新" aria-label="刷新">↻</button>
+      <input class="path" aria-label="当前路径" spellcheck="false">
+      <button class="create">新建文件夹</button>
+    </div>
+    <div class="places"></div>
+    <div class="scroll">
+      <table><thead><tr><th><input type="checkbox" aria-label="全选"></th><th>名称</th><th>修改时间</th><th>大小</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <div class="empty"></div>
+    </div>
+    <footer></footer>
+  </template>
+  <dialog id="login">
+    <form><h2>连接被控机</h2><input type="password" autocomplete="current-password" placeholder="连接密码" required>
+      <button class="send">连接</button><p role="alert"></p></form>
+  </dialog>
+  <input type="file" id="pick" multiple hidden>
+  <input type="file" id="pickTree" webkitdirectory multiple hidden>
+</body>
+</html>

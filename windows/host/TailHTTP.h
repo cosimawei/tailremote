@@ -55,7 +55,7 @@ struct Response {
     const std::atomic<bool>* stopFlag = nullptr;
     void set_header(std::string key, std::string value) { headers[std::move(key)] = std::move(value); }
     void set_content(std::string data, std::string type);
-    bool file(const std::wstring& path, std::string type);
+    bool file(const std::wstring& path, std::string type, const Request* download = nullptr);
 };
 
 class Server {

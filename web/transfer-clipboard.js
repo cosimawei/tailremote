@@ -2,7 +2,7 @@ import { api } from './api.js';
 import { localizeError, localizeUnexpectedResponse, t } from './i18n.js';
 import { formatBytes, uploadPastedFiles } from './transfer-queue.js';
 
-export function installClipboard({ getCurrent, getHostName, showTransferToast, hideTransferToast }) {
+export function installClipboard({ getCurrent, getHostName, showTransferToast, hideTransferToast, streaming }) {
   let lastLocalSig = null;
   let remoteOwnsClipboard = false;
   let leftSinceRemoteOwnership = false;
@@ -324,7 +324,7 @@ export function installClipboard({ getCurrent, getHostName, showTransferToast, h
       clipboardPostInFlight++;
       try {
         if (local.kind === 'files') {
-          await uploadPastedFiles(local.files);
+          await uploadPastedFiles(local.files, streaming);
         } else if (local.kind === 'html') {
           await fetchClipboardJson('POST', { html: local.html, text: local.text });
         } else if (local.kind === 'text') {

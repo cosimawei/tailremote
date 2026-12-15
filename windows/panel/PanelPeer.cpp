@@ -149,6 +149,16 @@ std::wstring peerRelaySubtitle(const Peer &peer, std::string &relayTagOut) {
     }
     return sub;
 }
+RECT peerFilesRect(size_t index) {
+    if (index >= peers.size() || !peers[index].available || peers[index].url.empty() ||
+        FirstPeer + index >= controls.size()) return {};
+    const auto& row = controls[FirstPeer + index].rect;
+    const int right = row.right - px(22) - int(peerActionButtonWidth(row.right - row.left));
+    const int top = (row.top + row.bottom - px(28)) / 2;
+    return {right - px(54), top, right, top + px(28)};
+}
+
+
 
 RECT peerRelayLinkRect(size_t index) {
     if (stalePeers || index >= peers.size() || FirstPeer + index >= controls.size())
@@ -169,6 +179,7 @@ RECT peerRelayLinkRect(size_t index) {
 
     float btnW = peerActionButtonWidth(bw);
     float btnX = float(bw) - pxf(15.0f) - btnW;
+    if (peerFilesRect(index).right) btnX -= pxf(61);
 
     const float baseX = pxf(60.0f);
     const float barW = pxf(2.5f);
@@ -215,9 +226,10 @@ RECT peerNameRect(size_t index) {
     const bool hasAction = peer.available || peer.canWake;
     float btnW = peerActionButtonWidth(bw);
     float rightEdge = hasAction ? (float(bw) - pxf(15.0f) - btnW) : (float(bw) - pxf(15.0f));
+    if (peerFilesRect(index).right) rightEdge -= pxf(61);
 
     float nameW = std::max(pxf(60.0f), rightEdge - pxf(72.0f));
-    float textW = std::min(measureTextWidth(peer.name, fmtPeer.Get()), nameW);
+    float textW = std::min(measureTextWidth(peer.displayName(), fmtPeer.Get()), nameW);
     if (textW <= 0.0f)
         return {};
 

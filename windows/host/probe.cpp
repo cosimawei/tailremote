@@ -67,6 +67,9 @@ int main(int argc, char** argv) {
         }
         return 0;
     }
+    const bool highFps=argc>=2 && std::string_view(argv[1])=="--smooth120";
+    const int fps=highFps?120:60;
+    const int step=90000/fps;
     int successes = 0;
     int tested = 0;
     std::string dispErr;
@@ -75,7 +78,8 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "%s\n", dispErr.c_str());
         return 1;
     }
-    for (const auto& display : dispList) {
+    for (auto display : dispList) {
+        display.smoothStream=highFps || argc>=2 && std::string_view(argv[1])=="--smooth";
         ++tested;
         bool any = false;
         for (auto codec : {tv::VideoCodec::H264, tv::VideoCodec::H265})
@@ -87,7 +91,7 @@ int main(int argc, char** argv) {
                 continue;
             }
             tv::Encoder encoder;
-            if (!encoder.open(desktop->device(), name, desktop->width(), desktop->height(), 60, 6000000, nullptr, &err)) {
+            if (!encoder.open(desktop->device(), name, desktop->width(), desktop->height(), fps, fps*100000, nullptr, &err)) {
                 std::fprintf(stderr, "%s %s: %s\n", display.id.c_str(), name.c_str(), err.c_str());
                 continue;
             }
@@ -98,12 +102,12 @@ int main(int argc, char** argv) {
             }
             int packets = 0, keys = 0;
             using Clock = std::chrono::steady_clock;
-            std::array<Clock::time_point, 60> submitted;
+            std::array<Clock::time_point, 120> submitted;
             std::vector<double> elapsed;
             auto start = Clock::now();
             bool ok = true;
-            for (int n = 0; n < 60; ++n) {
-                std::this_thread::sleep_until(start + std::chrono::microseconds(n * 1000000 / 60));
+            for (int n = 0; n < fps; ++n) {
+                std::this_thread::sleep_until(start + std::chrono::microseconds(n * 1000000 / fps));
                 if (n) {
                     auto capRes = desktop->captureFrame(0, false, &err);
                     if (capRes == tv::CaptureResult::Error) {
@@ -113,10 +117,10 @@ int main(int argc, char** argv) {
                     }
                 }
                 submitted[n] = Clock::now();
-                if (!encoder.encode(desktop->texture(), n * 1500, n % 30 == 0, [&](const tv::EncodedPacket& p) {
+                if (!encoder.encode(desktop->texture(), n * step, n % 30 == 0, [&](const tv::EncodedPacket& p) {
                     packets++;
-                    if (p.pts >= 0 && p.pts <= n * 1500 && p.pts % 1500 == 0)
-                        elapsed.push_back(std::chrono::duration<double, std::milli>(Clock::now() - submitted[p.pts / 1500]).count());
+                    if (p.pts >= 0 && p.pts <= n * step && p.pts % step == 0)
+                        elapsed.push_back(std::chrono::duration<double, std::milli>(Clock::now() - submitted[p.pts / step]).count());
                     if (p.key) keys++;
                 }, &err)) {
                     std::fprintf(stderr, "%s %s: %s\n", display.id.c_str(), name.c_str(), err.c_str());

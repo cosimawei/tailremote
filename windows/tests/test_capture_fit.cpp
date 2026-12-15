@@ -247,6 +247,10 @@ static void testSoftwareBgraToNv12Scaled() {
 }
 
 int main() {
+    CHECK(streamSize(2560,1600,true).width == 1600);
+    CHECK(streamSize(2560,1600,true).height == 1000);
+    CHECK(streamSize(2560,1600,false).width == 2560);
+    CHECK(streamSize(1080,1920,true).width == 900);
     testApple5kH264();
     testApple5kAnd6kHevc();
     testUltrawideAndStandardResolutions();
